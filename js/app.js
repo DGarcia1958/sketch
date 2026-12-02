@@ -3900,10 +3900,11 @@ function elevView(e) {
   const P = (x, h) => [e.O[0] + e.ex[0] * x + e.ey[0] * h, e.O[1] + e.ex[1] * x + e.ey[1] * h];
   const hidden = new Set(e.hidden || []);
   const ang = Math.atan2(e.ex[1], e.ex[0]);
-  v = { local: L.local, lines: [], texts: [], wins: [], doors: [], title: '', missing: !planEls };
+  v = { local: L.local, lines: [], texts: [], wins: [], doors: [], fills: [], title: '', missing: !planEls };
   for (const it of L.local) {
     if (it.k === 'win') { v.wins.push(it); continue; }
     if (it.k === 'pick') { v.pick = it.at; continue; }
+    if (it.k === 'stucco') { if (!hidden.has(it.key)) v.fills.push({ key: it.key, pts: it.pts.map(([x, h]) => P(x, h)), holes: it.holes.map((hl) => hl.map(([x, h]) => P(x, h))), texture: 'stucco' }); continue; }
     if (hidden.has(it.key) || hidden.has(it.key.split('~')[0])) continue;
     if (it.k === 'door') { v.doors.push(it); continue; }
     if (it.k === 'line') v.lines.push({ key: it.key, pts: it.pts.map(([x, h]) => P(x, h)), weight: it.weight, w: it.w, faint: it.faint, dash: it.dash, ...(it.earth ? { earth: [-e.ey[0], -e.ey[1]] } : {}) });
@@ -4004,7 +4005,9 @@ function detachElevation(e) {
   const v = elevView(e);
   const lines = v.lines.map((l) => ({ id: uid(), type: 'line', pts: l.pts, weight: l.weight, ...(l.w != null ? { w: l.w } : {}), ...(l.earth ? { earth: l.earth } : {}), ...(l.faint ? { faint: true } : {}), ...(l.dash ? { dash: 'dashed' } : {}) }));
   const texts = v.texts.map((t) => ({ id: uid(), type: 'text', p: t.p, text: t.text, h: t.h, bold: t.bold, angle: t.angle }));
-  commit([...doc.elements.filter((x) => x.id !== e.id).map((x) => { if (x.elevOf !== e.id) return x; const n = { ...x }; delete n.elevOf; return n; }), ...lines, ...texts]);
+  // (stucco walls: fills of their own, behind the lines)
+  const fills = (v.fills || []).map((f) => ({ id: uid(), type: 'fill', seed: f.pts[0], pts: f.pts, holes: f.holes, color: null, texture: f.texture, texAngle: 0 }));
+  commit([...fills, ...doc.elements.filter((x) => x.id !== e.id).map((x) => { if (x.elevOf !== e.id) return x; const n = { ...x }; delete n.elevOf; return n; }), ...lines, ...texts]);
   selection.clear(); renderOptions();
 }
 
@@ -4707,7 +4710,7 @@ TOOL_POPS.elevlook = {
     section('Fascia').seg([0, 6, 8, 10, 12].map((n) => [String(n), n ? formatInches(n) : 'None']), () => String(look.fascia), (v) => apply({ fascia: +v }));
     section('Trim round doors & windows').seg([0, 2.5, 3.5, 5.5].map((n) => [String(n), n ? formatInches(n) : 'None']), () => String(look.casing), (v) => apply({ casing: +v }));
     section('Window sills').seg([['no', 'None'], ['yes', 'Sills']], () => (look.sill ? 'yes' : 'no'), (v) => apply({ sill: v === 'yes' }));
-    section('Walls').seg([['none', 'Plain'], ['lap', 'Lap siding'], ['batten', 'Board & batten'], ['brick', 'Brick']], () => look.walls, (v) => apply({ walls: v }));
+    section('Walls').seg([['none', 'Plain'], ['lap', 'Lap siding'], ['batten', 'Board & batten'], ['metal', 'Metal siding'], ['stucco', 'Stucco'], ['brick', 'Brick']], () => look.walls, (v) => apply({ walls: v }));
   },
   summary: () => 'Roof, trim & walls',
 };
@@ -5829,4 +5832,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveN
 })();
 
 // Expose for debugging in the browser console.
-window.__sketch = { get doc() { return doc; }, prefs, render: requestRender, selection, setTool, commit, dimSnap, withAttachedDims, hitCandidates };
+window.__sketch = { get doc() { return doc; }, prefs, render: requestRender, selection, setTool, commit, dimSnap, withAttachedDims, hitCandidates, elevView };

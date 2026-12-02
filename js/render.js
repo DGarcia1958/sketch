@@ -742,10 +742,10 @@ export function drawElements(ctx, elements, opts) {
 //   t12    12"×12" tile, grid
 //   t24    24"×24" tile, grid
 // (t2x12 running bond and t18 grid are still drawn for fills made with them earlier)
-export const TEXTURES = { plank: 'Wood 4"', plank6: 'Wood 6"', concrete: 'Concrete', stucco: 'Stucco', t12: 'Tile 12×12', t24: 'Tile 24×24' };
+export const TEXTURES = { plank: 'Wood 4"', plank6: 'Wood 6"', concrete: 'Concrete', stucco: 'Stucco', metal: 'Metal siding', t12: 'Tile 12×12', t24: 'Tile 24×24' };
 const SQUARE_TILES = { t12: 12, t18: 18, t24: 24 };
 // Floor patterns: the repeat (along the boards / rows, and across them), in inches.
-const TEX_REPEAT = { plank: [4, 4], plank6: [6, 6], concrete: [24, 24], stucco: [24, 24], t2x12: [12, 2], t12: [12, 12], t18: [18, 18], t24: [24, 24] };
+const TEX_REPEAT = { plank: [4, 4], plank6: [6, 6], concrete: [24, 24], stucco: [24, 24], metal: [2.5, 2.5], t2x12: [12, 2], t12: [12, 12], t18: [18, 18], t24: [24, 24] };
 // Where a centred floor's pattern starts: a whole tile (or board) sits in the middle of the
 // room, with equal cuts on opposite sides; worked out afresh as the room or direction changes.
 export function centredOrigin(f) {
@@ -798,6 +798,10 @@ function drawTexture(ctx, f, s, ink) {
       for (let k = 0; k < 7; k++) { const x = i * C + rnd(im, jm, k) * C, y = j * C + rnd(jm, im, k + 50) * C, r = dot * (0.7 + rnd(im, jm, k + 90) * 0.6); ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
     }
     ctx.fill(); ctx.beginPath();
+  } else if (f.texture === 'metal') {
+    // metal siding: very fine, faint ribs every 2½", running across the pattern's direction (upright at 0°)
+    ctx.stroke(); ctx.globalAlpha = 0.3; ctx.lineWidth = 0.35 / s; ctx.beginPath();
+    for (let u = Math.floor(u0 / 2.5) * 2.5; u <= u1; u += 2.5) seg(u, v0, u, v1);
   } else if (f.texture === 'stucco') {
     // stucco: a fine, dense, random stipple (the same in every 2' square, from its place; a 12' repeat)
     const C = 24, rnd = (a, b, k) => { const x = Math.sin(a * 91.7 + b * 263.3 + k * 37.1) * 43758.5453; return x - Math.floor(x); };
@@ -831,7 +835,7 @@ function sameLayout(f, g) {
   const dx = B[0] - A[0], dy = B[1] - A[1], u = dx * Math.cos(a) + dy * Math.sin(a), v = -dx * Math.sin(a) + dy * Math.cos(a);
   const [pu, pv] = TEX_REPEAT[f.texture] || [12, 12];
   const whole = (x, p) => { const r = ((x % p) + p) % p; return r < 0.05 || p - r < 0.05; };
-  return f.texture === 'concrete' || f.texture === 'stucco' || (whole(v, pv) && (f.texture === 'plank' || f.texture === 'plank6' || whole(u, pu)));
+  return f.texture === 'concrete' || f.texture === 'stucco' || (whole(v, pv) && (f.texture !== 'metal' || whole(u, pu)) && (f.texture === 'plank' || f.texture === 'plank6' || whole(u, pu)));
 }
 const sameFloor = (f, g) => f.texture === g.texture && (f.color || '') === (g.color || '')
   && ((((f.texAngle || 0) - (g.texAngle || 0)) % 180) + 180) % 180 === 0 && sameLayout(f, g);
@@ -1157,6 +1161,7 @@ function drawLiveElevations(ctx, elements, s, inkFor, erasingKeys) {
   for (const el of elements) {
     if (el.type !== 'elev') continue;
     const v = elevHook.view(el), ink = inkFor(el.id);
+    for (const f of v.fills || []) drawTexture(ctx, f, s, ink); // (stucco walls, under the lines)
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     for (const l of v.lines) {

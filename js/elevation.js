@@ -574,7 +574,15 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
   out.push({ k: 'pick', at: (x, h) => { if (x < xmin || x > xmax) return null; const f = ownerAt(sampleAt(x), h); return f ? { wallId: f.w.id, top: heightOf(f) } : null; } });
   // Wall material: lines across the walls, stopping at openings and their trim
   const bottomAt = (x) => { const sg = stack[sampleAt(x)]; return sg && sg.length ? sg[0].lo : 0; };
-  if (look.walls !== 'none') wallMaterial(look.walls, stretches, top, holes, (p, w, k, e = {}) => line(p, w, k, { ...e, cls: 'mat' }), bottomAt);
+  if (look.walls === 'stucco') {
+    // stucco: each stretch of wall as an area (its outline, less the doors and windows), stippled when drawn
+    for (const t of stretches) {
+      const xs = []; for (let x = t.x0; x < t.x1; x += 6) xs.push(x); xs.push(t.x1);
+      const pts = [...xs.map((x) => [x, top(x)]), ...xs.slice().reverse().map((x) => [x, bottomAt(x)])];
+      const hs = holes.filter((o) => o.x1 > t.x0 && o.x0 < t.x1).map((o) => [[o.x0, o.h0], [o.x1, o.h0], [o.x1, o.h1], [o.x0, o.h1]]);
+      out.push({ k: 'stucco', key: `MS:${t.id}`, pts, holes: hs });
+    }
+  } else if (look.walls !== 'none') wallMaterial(look.walls, stretches, top, holes, (p, w, k, e = {}) => line(p, w, k, { ...e, cls: 'mat' }), bottomAt);
   weighing = false;
 
   // Notes: title under the ground line, level marks at the left end
@@ -914,11 +922,11 @@ function wallMaterial(kind, stretches, top, holes, line, bottom = () => 0) {
     segs = segs.flatMap(([a, b]) => cut(a, b, holes.filter((o) => h > o.h0 && h < o.h1).map((o) => [o.x0, o.x1])));
     segs.forEach(([a, b], i) => line([[a, h], [b, h]], 'fine', `${key}${i}`, { faint: true }));
   };
-  const upright = (x, t, key, h0 = null, h1 = null) => {
+  const upright = (x, t, key, h0 = null, h1 = null, extra = {}) => {
     h0 = Math.max(h0 ?? -Infinity, bottom(x));
     const hi = Math.min(h1 ?? Infinity, top(x));
     if (hi <= h0) return;
-    cut(h0, hi, holes.filter((o) => x > o.x0 && x < o.x1).map((o) => [o.h0, o.h1])).forEach(([a, b], i) => line([[x, a], [x, b]], 'fine', `${key}${i}`, { faint: true }));
+    cut(h0, hi, holes.filter((o) => x > o.x0 && x < o.x1).map((o) => [o.h0, o.h1])).forEach(([a, b], i) => line([[x, a], [x, b]], 'fine', `${key}${i}`, { faint: true, ...extra }));
   };
   for (const t of stretches) {
     let maxTop = 0, minBot = 0;
@@ -926,6 +934,7 @@ function wallMaterial(kind, stretches, top, holes, line, bottom = () => 0) {
     const start = (gap) => Math.floor(minBot / gap) * gap + gap;
     if (kind === 'lap') for (let h = start(6); h < maxTop; h += 6) across(h, t, `M:${t.id}:${h}:`);
     else if (kind === 'batten') for (let x = t.x0 + 12; x < t.x1 - 1; x += 12) upright(x, t, `M:${t.id}:${Math.round(x - t.x0)}:`);
+    else if (kind === 'metal') for (let x = t.x0 + 2.5; x < t.x1 - 0.5; x += 2.5) upright(x, t, `M:${t.id}:${Math.round((x - t.x0) * 2)}:`, null, null, { w: 0.3 }); // (ribs every 2½": very fine)
     else if (kind === 'brick') {
       for (let h = start(8), row = 0; h < maxTop; h += 8, row++) {
         across(h, t, `M:${t.id}:${h}:`);
