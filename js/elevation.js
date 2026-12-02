@@ -13,7 +13,7 @@ import { roofZ, underRoof, roofSolids, parapetTopAt, roofGeometry } from './roof
 import { patioZ, patioAt } from './patio.js';
 
 const DOOR_HEAD = 80, WIN_SILL = 36, WIN_HEAD = 84;
-const GAP = 48;       // between the plan (as far as it reaches) and the top of each elevation: just clear of it
+const GAP = 96;       // between the plan (as far as it reaches) and the top of each elevation: clear of it
 const STEP = 0.5;     // how finely each view is sampled to find what's in front
 const RUN_ON = 24;    // the ground line runs on past the building at each end
 const FRAME = 2;      // window frame, outer line to the light inner line
@@ -89,7 +89,7 @@ export function elevationPlacements(elements, wall, p, H, centerOf = wallCenter)
     const pts = e.type === 'dim' ? (e.pts || [e.a, e.b]).filter(Boolean) : [e.p];
     if (!pts.length || !pts.every(near)) continue;
     if (e.type === 'dim') for (const q of (e.pts || [e.a, e.b]).filter(Boolean)) reach.push([q, Math.abs(e.off || 0) + 24]);
-    if (e.type === 'spot' && e.p) reach.push([e.p, 48]); // (and its note beside it)
+    if (e.type === 'spot' && e.p) reach.push([e.p, 50]); // (and its note beside it: about 4 feet of 6-inch letters)
     if (e.type === 'text' && e.p && !e.elevOf) { const L = measureText(e.text || ' ', e.h || 9).w, a = e.angle || 0; reach.push([e.p, e.h || 9], [[e.p[0] + Math.cos(a) * L, e.p[1] + Math.sin(a) * L], e.h || 9]); }
     if (e.type === 'furn' && e.p && !e.elevOf) reach.push([e.p, Math.max(e.w || 0, e.d || 0) / 2]);
   }

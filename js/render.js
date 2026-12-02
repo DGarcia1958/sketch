@@ -1112,11 +1112,12 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
   }
   for (const p of elements) {
     if (p.type !== 'spot') continue;
-    const r = 6 / s;
+    // (sized to the drawing, as S notes are: it zooms and prints with everything else)
+    const r = 3.5;
     ctx.save();
-    ctx.strokeStyle = inkFor(p.id); ctx.lineWidth = 1.2 / s;
+    ctx.strokeStyle = inkFor(p.id); ctx.lineWidth = Math.min(1.2 / s, 0.6);
     ctx.beginPath(); ctx.arc(p.p[0], p.p[1], r, 0, Math.PI * 2); ctx.moveTo(p.p[0] - r * 1.6, p.p[1]); ctx.lineTo(p.p[0] + r * 1.6, p.p[1]); ctx.moveTo(p.p[0], p.p[1] - r * 1.6); ctx.lineTo(p.p[0], p.p[1] + r * 1.6); ctx.stroke();
-    const text = `GR ${fmtLv(p.z || 0)}`, h = 9 / s;
+    const text = `GR ${fmtLv(p.z || 0)}`, h = 6;
     ctx.translate(p.p[0] + r * 1.8, p.p[1] - r * 1.6 - h); strokeText(ctx, text, { h });
     ctx.restore();
   }
