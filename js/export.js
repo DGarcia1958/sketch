@@ -144,13 +144,12 @@ function titleBlock(ctx, L, opts, ink) {
   if (vertical) { ctx.translate(T.x, T.y + T.h); ctx.rotate(-Math.PI / 2); } else ctx.translate(T.x, T.y);
   ctx.lineWidth = 0.02;
   ctx.beginPath(); const ys = sepTop ? 0 : dep; ctx.moveTo(0, ys); ctx.lineTo(len, ys); ctx.stroke();
-  // side by side: title, sheet number + date | scale + bar (north is shown on the plan itself)
-  const c0 = nb + db, c1 = c0 + (len - c0) * 0.5;
+  // the title (with the sheet number and date) takes the rest of the strip; each drawing on the
+  // sheet carries its own scale (a scale bar placed with it), and north is shown on the plan itself
+  const c0 = nb + db;
   ctx.lineWidth = 0.012;
-  ctx.beginPath(); ctx.moveTo(c1, 0); ctx.lineTo(c1, dep); ctx.stroke();
   for (const at of [nb, c0]) if (at) { ctx.beginPath(); ctx.moveTo(at, 0); ctx.lineTo(at, dep); ctx.stroke(); }
-  titleCell(ctx, c0, 0, c1 - c0, dep, { ...opts, ...(nb ? { sheetNo: null } : {}), ...(dates ? { noDate: true } : {}) });
-  scaleCell(ctx, c1, 0, len - c1, dep, opts, L.R, ink);
+  titleCell(ctx, c0, 0, len - c0, dep, { ...opts, ...(nb ? { sheetNo: null } : {}), ...(dates ? { noDate: true } : {}) });
   ctx.restore();
   if (nb) {
     const room = T.w - 2 * PAD;
@@ -203,14 +202,6 @@ function titleCell(ctx, x, y, w, h, opts) {
   const date = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
   text(ctx, date, x + PAD, ty + DGAP, DH, false);
 }
-// The scale in words, and the graphic scale bar under it.
-function scaleCell(ctx, x, y, w, h, opts, R, ink) {
-  const label = opts.scale === 'fit' ? 'SCALE: NOT TO SCALE (USE BAR)' : `SCALE: ${SCALES[opts.scale].label}`;
-  const room = w - 2 * PAD;
-  const lh = Math.min(0.09, (0.09 * room) / Math.max(1e-6, measureText(label, 0.09).w));
-  text(ctx, label, x + PAD, y + 0.16, lh, false);
-  scaleBar(ctx, x + PAD, y + 0.44, Math.min(1.5, room - 0.2), R, ink);
-}
 // North arrow, turned to opts.north degrees (clockwise from straight up the page); the N stays upright.
 function northArrow(ctx, nx, ny, r, opts) {
   const a = ((opts.north || 0) * Math.PI) / 180;
@@ -222,28 +213,6 @@ function northArrow(ctx, nx, ny, r, opts) {
   ctx.restore();
   const nr = r + 0.11;
   text(ctx, 'N', nx + Math.sin(a) * nr, ny - Math.cos(a) * nr - 0.055, 0.11, true, 'center');
-}
-
-// A bar of alternating blocks, labelled in feet; its length is chosen so a round
-// number of feet fits in about maxLen inches of paper.
-function scaleBar(ctx, x, y, maxLen, R, ink) {
-  const ftPerIn = R / 12;
-  const nice = [1, 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 80, 100, 200, 400, 500, 1000];
-  let total = nice[0];
-  for (const n of nice) if (n / ftPerIn <= maxLen) total = n;
-  const len = total / ftPerIn, h = 0.06, parts = 4;
-  ctx.lineWidth = 0.01;
-  for (let i = 0; i < parts; i++) {
-    const a = x + (len * i) / parts;
-    ctx.beginPath(); ctx.rect(a, y, len / parts, h);
-    if (i % 2 === 0) ctx.fill();
-    ctx.stroke();
-  }
-  const fmt = (v) => `${+v.toFixed(1)}'`;
-  text(ctx, '0', x, y + h + 0.06, 0.07, false, 'center');
-  text(ctx, fmt(total / 2), x + len / 2, y + h + 0.06, 0.07, false, 'center');
-  text(ctx, fmt(total), x + len, y + h + 0.06, 0.07, false, 'center');
-  ctx.strokeStyle = ink;
 }
 
 // A page as a JPEG for a PDF: { jpg bytes, its pixel size, the paper size in inches }.
