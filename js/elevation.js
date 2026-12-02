@@ -72,12 +72,22 @@ export function elevationPlacements(elements, wall, p, H, centerOf = wallCenter)
     for (const q of g.parapets) tall = Math.max(tall, q.top);
     for (const f of g.facets) for (const q of f.poly) tall = Math.max(tall, f.plane.z(q));
   }
-  // what the plan reaches out to: walls, roofs, patios and decks, ground spots and dimensions
+  // what the plan reaches out to: walls, roofs, patios and decks; and its ground spots, dimensions,
+  // notes and symbols, but only those near the building (not, say, an old detached elevation's notes)
   const reach = [];
   for (const w of walls) for (const q of centerOf(w)) reach.push([q, w.thick / 2]);
   for (const e of elements) {
     if (e.type === 'roof' && e.pts && e.pts.length >= 3) for (const q of roofGeometry(e).eave) reach.push([q, 0]);
     if (e.type === 'patio' && e.pts) for (const q of e.pts) reach.push([q, 0]);
+  }
+  let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+  for (const [q] of reach) { bx0 = Math.min(bx0, q[0]); by0 = Math.min(by0, q[1]); bx1 = Math.max(bx1, q[0]); by1 = Math.max(by1, q[1]); }
+  const NEAR = 240; // (within 20' of the building)
+  const near = (q) => q && q[0] > bx0 - NEAR && q[0] < bx1 + NEAR && q[1] > by0 - NEAR && q[1] < by1 + NEAR;
+  for (const e of elements) {
+    if (!['spot', 'dim', 'text', 'furn'].includes(e.type) || e.elevOf) continue;
+    const pts = e.type === 'dim' ? (e.pts || [e.a, e.b]).filter(Boolean) : [e.p];
+    if (!pts.length || !pts.every(near)) continue;
     if (e.type === 'dim') for (const q of (e.pts || [e.a, e.b]).filter(Boolean)) reach.push([q, Math.abs(e.off || 0) + 24]);
     if (e.type === 'spot' && e.p) reach.push([e.p, 48]); // (and its note beside it)
     if (e.type === 'text' && e.p && !e.elevOf) { const L = measureText(e.text || ' ', e.h || 9).w, a = e.angle || 0; reach.push([e.p, e.h || 9], [[e.p[0] + Math.cos(a) * L, e.p[1] + Math.sin(a) * L], e.h || 9]); }
