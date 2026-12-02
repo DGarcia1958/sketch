@@ -7,7 +7,7 @@ import {
 } from './render.js';
 import {
   wallCenter, wallPieces, openingsByWall, dimGeom, dimPoints, cumLengths, arcPosition, openingGeom, subPolyline, textCorners, cleanOrphans, hitDistance, pointInPolygon, pointInFill,
-  elementBounds, unionBounds, transformElement, translateFn, rotateFn, uprightText, textUpsideDown, elevHook, scaleHook,
+  elementBounds, unionBounds, transformElement, translateFn, rotateFn, uprightText, textUpsideDown, elevHook, scaleHook, planRefMatrix,
 } from './model.js';
 import { computeRoom } from './fill.js';
 import { roofGeometry, edgeKind, roofPlanLines } from './roof.js';
@@ -339,6 +339,15 @@ function render() {
     onEdgesLate: requestRender, // after an edit, door thresholds catch up a moment later
   });
   if (savedColors) Object.assign(COLORS, savedColors);
+  // Reference plans (on screen only, faint): the plan turned to sit above an elevation
+  if (!exporting) for (const r of els) {
+    if (r.type !== 'planref') continue;
+    const pe = planRefEls();
+    if (!pe.length) continue;
+    ctx.save(); ctx.transform(...planRefMatrix(r)); ctx.globalAlpha = selection.has(r.id) ? 0.7 : 0.42;
+    drawElements(ctx, pe, { scale: v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, wallWeight: prefs.wallWeight, live: true, roofView: 'outline' });
+    ctx.restore();
+  }
   drawSelection(els);
 
   // Note being written
@@ -949,7 +958,7 @@ function pruneSelection() {
   if (prefs.tool === 'select') renderOptions();
 }
 
-const PRIORITY = { opening: 0, dim: 0.5, text: 0.6, area: 0.6, furn: 0.8, line: 1, elev: 1.5, wall: 2, roof: 2.8, zone: 2.9, spot: 0.7, fill: 3, patio: 2.95 };
+const PRIORITY = { opening: 0, dim: 0.5, text: 0.6, area: 0.6, furn: 0.8, line: 1, elev: 1.5, wall: 2, roof: 2.8, zone: 2.9, spot: 0.7, fill: 3, patio: 2.95, planref: 3.3 };
 // The box around an area's note on the drawing (only when it is shown there).
 const AREA_LABEL_H = 7;
 function areaNoteBox(el, pad = 0) {
@@ -3647,10 +3656,17 @@ function arrangeElevations() {
   const lives = doc.elements.filter((e) => e.type === 'elev');
   const groups = elevationGroups();
   if (!lives.length && !groups.length) { toast('No elevations to arrange'); return; }
+  // a reference copy of the plan above each live elevation, lined up with it?
+  const withRefs = lives.length > 0 && confirm('Also put a faint reference copy of the plan above each elevation, turned and lined up with it (for working on it)? You can delete them later.');
+  const REF_GAP = 36;
+  // the plan's depth, seen from each side (for the room a copy needs above its elevation)
+  const refEls = withRefs ? planRefEls() : [];
+  const refPts = refEls.flatMap((x) => { const b = elementBounds(x, byIdMap()); return b ? [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]] : []; });
+  const depthOf = (d) => { const z = refPts.map((q) => q[0] * d[0] + q[1] * d[1]); return z.length ? { zmin: Math.min(...z), zmax: Math.max(...z) } : null; };
   const units = [];
   for (const e of lives) {
     const f = rotateFn(e.O[0], e.O[1], -Math.atan2(e.ex[1], e.ex[0]));
-    units.push({ title: elevView(e).title, ids: new Set([e.id, ...doc.elements.filter((x) => x.elevOf === e.id).map((x) => x.id)]), f });
+    units.push({ title: elevView(e).title, ids: new Set([e.id, ...doc.elements.filter((x) => x.elevOf === e.id).map((x) => x.id)]), f, elev: e, depth: withRefs ? depthOf(e.d) : null });
   }
   for (const g of groups) {
     // its ground line: the longest heavy line; "up" is the side the building is on
@@ -3670,6 +3686,8 @@ function arrangeElevations() {
   for (const u of units) {
     u.els = doc.elements.filter((e) => u.ids.has(e.id)).map((e) => turnElement(e, u.f));
     u.b = unionBounds(u.els.map((e) => elementBounds(e, byIdMap([...doc.elements, ...u.els]))));
+    // (room above it for its reference plan)
+    if (u.b && u.depth) u.b = { ...u.b, y0: u.b.y0 - (u.depth.zmax - u.depth.zmin) - REF_GAP };
   }
   const order = COMPASS8;
   units.sort((a, b) => order.indexOf((a.title || '').split(' ')[0]) - order.indexOf((b.title || '').split(' ')[0]));
@@ -3684,7 +3702,19 @@ function arrangeElevations() {
     const f = translateFn(x - u.b.x0, y - u.b.y0);
     for (const e of u.els) placed.set(e.id, transformElement(e, f));
   });
-  commit(doc.elements.map((e) => placed.get(e.id) || e));
+  // each live elevation's reference plan: just above its top, lined up with it
+  const refs = [];
+  for (const u of units) {
+    if (!u.elev || !u.depth) continue;
+    const pe = placed.get(u.elev.id);
+    if (!pe) continue;
+    let top = 0;
+    for (const it of elevView(u.elev).local) if (it.k === 'line') for (const q of it.pts) top = Math.max(top, q[1]);
+    const k = top + REF_GAP + u.depth.zmax;
+    refs.push({ id: uid(), type: 'planref', d: u.elev.d, ex: pe.ex, ey: pe.ey, O: [pe.O[0] + pe.ey[0] * k, pe.O[1] + pe.ey[1] * k] });
+  }
+  // (any earlier reference plans would no longer line up: they go, and new ones take their place)
+  commit([...doc.elements.filter((e) => e.type !== 'planref').map((e) => placed.get(e.id) || e), ...refs]);
   // sheets: the plan's (if there isn't one yet), and one framing the elevations
   const elB = unionBounds([...placed.values()].map((e) => elementBounds(e, byIdMap())));
   const ss = sheetsOf();
@@ -3704,7 +3734,7 @@ function arrangeElevations() {
 // (level: its finish floor above the main floor, 0; height: its walls' usual height, or none: the
 // elevation's). The floor being worked on is in doc.elements; the others wait in doc.floorEls,
 // shown faded underneath. Elevations, what's drawn on them, and ground spots belong to no floor.
-const isGlobal = (e) => e.type === 'elev' || !!e.elevOf || e.type === 'spot' || e.type === 'roof' || e.type === 'patio';
+const isGlobal = (e) => e.type === 'elev' || e.type === 'planref' || !!e.elevOf || e.type === 'spot' || e.type === 'roof' || e.type === 'patio';
 function ensureFloors(d) {
   if (!d.floors || !d.floors.length) d.floors = [{ id: 'f1', name: 'Main floor', level: 0, height: null }];
   if (!d.curFloor || !d.floors.some((f) => f.id === d.curFloor)) d.curFloor = d.floors[0].id;
@@ -3919,6 +3949,32 @@ function elevView(e) {
   return v;
 }
 elevHook.view = elevView;
+// ---------- reference plans ----------
+// What a reference plan shows: this floor's plan (walls, doors and windows, fills, roofs, notes and
+// dimensions near the building), not elevations or anything drawn on them, nor ground spots.
+let planRefCache = { els: null, list: [], box: null };
+function planRefEls() {
+  if (planRefCache.els === doc.elements) return planRefCache.list;
+  const byId = byIdMap();
+  const core = doc.elements.filter((e) => e.type === 'wall' || e.type === 'roof');
+  const cb = unionBounds(core.map((e) => elementBounds(e, byId)));
+  let list = [], box = null;
+  if (cb) {
+    const pad = 240, nearB = (b) => b && b.x0 > cb.x0 - pad && b.x1 < cb.x1 + pad && b.y0 > cb.y0 - pad && b.y1 < cb.y1 + pad;
+    list = doc.elements.filter((e) => !['elev', 'planref', 'spot', 'scalebar'].includes(e.type) && !e.elevOf && nearB(elementBounds(e, byId)));
+    box = unionBounds(list.map((e) => elementBounds(e, byId)));
+  }
+  planRefCache = { els: doc.elements, list, box };
+  return list;
+}
+// its outline on the sheet: the plan's bounds, turned and placed
+elevHook.planBox = (r) => {
+  planRefEls();
+  const b = planRefCache.box;
+  if (!b) return null;
+  const [a, bb, c, d, e, f] = planRefMatrix(r);
+  return [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([x, y]) => [a * x + c * y + e, bb * x + d * y + f]);
+};
 // A point on the sheet in an elevation's own frame (x along it, h up).
 function toElevLocal(e, p) {
   const q = [p[0] - e.O[0], p[1] - e.O[1]];
@@ -5410,7 +5466,7 @@ function renderOptionsBar() {
         label('Reshape it in the Area tool');
         break;
       }
-      const names = { wall: 'wall', line: 'line', opening: 'opening', fill: 'fill', text: 'note', furn: 'piece', dim: 'dimension', area: 'area note', scalebar: 'scale', roof: 'roof', zone: 'level zone', spot: 'ground spot', elev: 'elevation' };
+      const names = { wall: 'wall', line: 'line', opening: 'opening', fill: 'fill', text: 'note', furn: 'piece', dim: 'dimension', area: 'area note', scalebar: 'scale', roof: 'roof', zone: 'level zone', spot: 'ground spot', elev: 'elevation', planref: 'reference plan' };
       label(sel.length === 1 ? `1 ${names[sel[0].type]}` : `${sel.length} items`);
       button('Delete', deleteSelection, 'danger');
       button('Move…', openMovePanel);

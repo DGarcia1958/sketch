@@ -212,7 +212,16 @@ export function pointInFill(p, f) {
 // Distance from p to an element (0 = on/inside it).
 // Live elevations are drawn from their plan by the app: elevHook.view(el) gives
 // { lines: [{ key, pts, weight, faint }], texts: [note elements], wins } in sheet coordinates.
-export const elevHook = { view: null };
+export const elevHook = { view: null, planBox: null };
+// A reference plan (type 'planref': { d, O, ex, ey }) shows the plan turned so the side the elevation
+// below it looks at faces down: plan point p sits at O + ex·(p·r) − ey·(p·d), r = [d1, −d0].
+// elevHook.planBox(el): its outline on the sheet (set by the app, which knows the plan).
+export function planRefMatrix(el) {
+  const d = el.d, r = [d[1], -d[0]], ex = el.ex, ey = el.ey;
+  // [a, b, c, dd, e, f] as for a canvas transform
+  return [ex[0] * r[0] - ey[0] * d[0], ex[1] * r[0] - ey[1] * d[0], ex[0] * r[1] - ey[0] * d[1], ex[1] * r[1] - ey[1] * d[1], el.O[0], el.O[1]];
+}
+const planBox = (el) => (elevHook.planBox ? elevHook.planBox(el) : null);
 // A scale bar reads the scale of the sheet it sits on: scaleHook.at(p) → { R (drawing inches per paper
 // inch), label } (set by the app; with none, 1/4" = 1'-0").
 export const scaleHook = { at: null };
@@ -229,6 +238,8 @@ export function scaleBarGeom(el) {
 const elevView = (el) => (elevHook.view ? elevHook.view(el) : { lines: [], texts: [], wins: [] });
 
 export function hitDistance(el, p, byId) {
+  // a reference plan: anywhere inside its outline (it's picked and moved as a whole)
+  if (el.type === 'planref') { const q = planBox(el); return q && pointInPolygon(p, q) ? 0 : q ? closestOnPolyline(p, [...q, q[0]]).d : Infinity; }
   if (el.type === 'elev') {
     const v = elevView(el);
     let d = Infinity;
@@ -271,6 +282,7 @@ function sideOf(p, g, el) {
 export function elementBounds(el, byId) {
   let pts, pad = 0;
   if (el.type === 'elev') { const v = elevView(el); pts = [...v.lines.flatMap((l) => l.pts), ...v.texts.flatMap(textCorners)]; }
+  if (el.type === 'planref') pts = planBox(el);
   if (el.type === 'wall') { pts = wallCenter(el); pad = el.thick / 2; }
   else if (el.type === 'line' || el.type === 'fill') pts = el.pts;
   else if (el.type === 'dim') { const g = dimGeom(el); pts = [...dimPoints(el), g.p1, g.p2]; }
@@ -336,7 +348,7 @@ export function transformElement(el, f) {
   if (el.type === 'area' || el.type === 'zone') return { ...el, pts: el.pts.map(mapPt) };
   if (el.type === 'scalebar') return { ...el, p: f(el.p) }; // (it stays level)
   if (el.type === 'spot') return { ...el, p: f(el.p) };
-  if (el.type === 'elev') {
+  if (el.type === 'elev' || el.type === 'planref') {
     // its frame: where its origin sits, and which ways x and height run
     const O = f(el.O), X = f(add(el.O, el.ex)), Y = f(add(el.O, el.ey));
     return { ...el, O, ex: sub(X, O), ey: sub(Y, O) };
