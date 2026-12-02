@@ -4035,11 +4035,12 @@ function doMatch(wp) {
   if (m.what === 'color') {
     const byId = byIdMap();
     const w = doc.elements.filter((e) => e.type === 'wall' && e.fill).find((e) => hitDistance(e, wp, byId) <= Math.max(e.thick / 2, 8 / doc.view.scale));
-    const f = w ? null : [...doc.elements].reverse().find((e) => e.type === 'fill' && e.color && pointInFill(wp, e));
-    const key = colorKey(w ? w.fill : f && f.color);
+    const f = w ? null : [...doc.elements].reverse().find((e) => e.type === 'fill' && (e.color || e.texture) && pointInFill(wp, e));
+    // (a fill with only a texture, no color, matches as no color plus its texture)
+    const key = f && !f.color && f.texture ? 'none' : colorKey(w ? w.fill : f && f.color);
     if (!key) { toast(w || f ? 'That color can’t be picked up' : 'No filled room or wall there'); renderOptions(); return; }
-    m.use(key);
-    toast('Color matched');
+    m.use(key, f || w);
+    toast(f && f.texture ? `Matched: ${TEXTURES[f.texture] || f.texture}${f.color ? ' and its color' : ''}` : 'Color matched');
   } else {
     const l = hitCandidates(wp).find((e) => e.type === 'line');
     if (!l) { toast('No line there'); renderOptions(); return; }
@@ -4540,7 +4541,7 @@ document.querySelectorAll('.tool').forEach((b) => b.addEventListener('click', ()
 // top bar. It opens when the tool is picked, showing the last settings used, and
 // closes with Done, on picking another tool, or as soon as the Pencil starts on the drawing.
 const toolPop = $('#tool-pop');
-const WEIGHT_NAMES = { fine: 'Fine', medium: 'Medium', heavy: 'Heavy' };
+const WEIGHT_NAMES = { xfine: 'Very fine', fine: 'Fine', medium: 'Medium', heavy: 'Heavy', xheavy: 'Heavier' };
 const weightItems = Object.entries(WEIGHT_NAMES);
 // Each tool's pop-up: build(section) adds its settings, section(name) giving the helpers for one
 // labelled group; summary() is the short text on the top bar's button that reopens it.
@@ -4601,7 +4602,13 @@ const TOOL_POPS = {
     build(section) {
       // (with a fill picked, these change it; otherwise they're for the next one)
       section('Fill a').seg([['room', 'Room'], ['wall', 'Wall']], () => prefs.fillTarget, (v) => { prefs.fillTarget = v; savePrefs(); selection.clear(); renderOptions(); requestRender(); });
-      section('Color').swatches(() => prefs.fillColor, (k) => { prefs.fillColor = k; savePrefs(); recolorFillSelection(k); renderOptions(); }, prefs.fillTarget);
+      section('Color').swatches(() => prefs.fillColor, (k) => { prefs.fillColor = k; savePrefs(); recolorFillSelection(k); renderOptions(); }, prefs.fillTarget, (src) => {
+        // Match from a fill: its floor or texture and its direction too, for the next fill and any picked
+        prefs.fillTexture = src.texture || 'none'; prefs.fillTexAngle = src.texAngle || 0; savePrefs();
+        const picked = selectedElements().filter((e) => e.type === 'fill');
+        if (picked.length) commit(doc.elements.map((e) => { if (!picked.some((p) => p.id === e.id)) return e; const n = { ...e, color: src.color ?? null }; if (src.texture) { n.texture = src.texture; n.texAngle = src.texAngle || 0; } else delete n.texture; return n; }));
+        renderOptions(); requestRender();
+      });
       if (prefs.fillTarget !== 'room') return;
       const pf = selectedElements().filter((e) => e.type === 'fill');
       const setFills = (patch) => commit(doc.elements.map((e) => (pf.some((f) => f.id === e.id) ? { ...e, ...patch(e) } : e)));
@@ -4967,7 +4974,7 @@ function makeOptionHelpers(box) {
     const b = document.createElement('button'); b.className = `btn ${cls}`; b.textContent = text;
     b.addEventListener('click', fn); box.append(b); return b;
   };
-  const swatches = (get, set, kind) => {
+  const swatches = (get, set, kind, onFill = null) => {
     const wrap = document.createElement('div'); wrap.className = 'swatches';
     const entries = [...PALETTE.filter((p) => p.key !== 'none').map((p) => palEntry(p.key)), ...prefs.customColors.map(palEntry), palEntry('none')];
     for (const p of entries) {
@@ -4981,7 +4988,7 @@ function makeOptionHelpers(box) {
     // Match: pick up the color of a fill already on the drawing
     const match = document.createElement('button');
     match.className = 'btn match'; match.textContent = 'Match…'; match.title = 'Use the color of a fill on the drawing';
-    match.addEventListener('click', (ev) => { ev.stopPropagation(); startMatch('color', (key) => set(key)); });
+    match.addEventListener('click', (ev) => { ev.stopPropagation(); startMatch('color', (key, src) => { if (onFill && src && src.type === 'fill') onFill(src); set(key); }); }); // (texture first: then no color on a textured fill keeps it)
     // Custom colour: wheel with saturation, lightness and opacity.
     const plus = document.createElement('button');
     plus.className = 'swatch wheel'; plus.title = 'Custom color…';
@@ -5431,7 +5438,7 @@ function renderOptionsBar() {
       }
       if (types.size === 1 && types.has('line')) {
         const ws = new Set(sel.map((e) => e.weight));
-        seg([['fine', 'Fine'], ['medium', 'Medium'], ['heavy', 'Heavy']], () => (ws.size === 1 ? sel[0].weight : ''),
+        seg(Object.entries(WEIGHT_NAMES), () => (ws.size === 1 ? sel[0].weight : ''),
           (v) => updateSelected((e) => { const n = { ...e, weight: v }; delete n.w; return n; }));
         button('Match weight…', () => startMatch('weight', (l) => updateSelected((e) => { const n = { ...e, weight: l.weight || 'medium' }; if (l.w != null) n.w = l.w; else delete n.w; return n; })));
         const ds = new Set(sel.map((e) => e.dash || 'solid'));
@@ -5511,8 +5518,8 @@ function renderOptionsBar() {
       if (types.size === 1 && types.has('fill')) {
         swatches(() => '', (k) => {
           const pal = palEntry(k);
-          if (!pal.room) deleteSelection(); else updateSelected((e) => ({ ...e, color: pal.room }));
-        }, 'room');
+          if (!pal.room && !selectedElements().some((e) => e.texture)) deleteSelection(); else updateSelected((e) => ({ ...e, color: pal.room }));
+        }, 'room', (src) => updateSelected((e) => { const n = { ...e, color: src.color ?? null }; if (src.texture) { n.texture = src.texture; n.texAngle = src.texAngle || 0; } else delete n.texture; return n; }));
       }
       break;
     }

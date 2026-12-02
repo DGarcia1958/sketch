@@ -27,7 +27,7 @@ export const COLORS = {
 };
 
 export const RULER = 22; // CSS px
-export const LINE_WEIGHTS = { fine: 1, medium: 2, heavy: 3.5 }; // CSS px, constant on screen
+export const LINE_WEIGHTS = { xfine: 0.5, fine: 1, medium: 2, heavy: 3.5, xheavy: 5 }; // CSS px, constant on screen
 const WALL_LW = 1.6;     // wall outline weight, CSS px
 export const WALL_WEIGHTS = { light: 0.6, normal: 1, bold: 1.4 }; // the Wall tool's Outline choice
 
