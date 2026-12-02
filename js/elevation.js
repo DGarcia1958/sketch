@@ -13,7 +13,7 @@ import { roofZ, underRoof, roofSolids, parapetTopAt, roofGeometry } from './roof
 import { patioZ, patioAt } from './patio.js';
 
 const DOOR_HEAD = 80, WIN_SILL = 36, WIN_HEAD = 84;
-const GAP = 120;      // between the plan and the roof line of each elevation
+const GAP = 240;      // between the plan (as far as it reaches) and the top of each elevation
 const STEP = 0.5;     // how finely each view is sampled to find what's in front
 const RUN_ON = 24;    // the ground line runs on past the building at each end
 const FRAME = 2;      // window frame, outer line to the light inner line
@@ -64,10 +64,27 @@ export function elevFrame(d) { return { r: [d[1], -d[0]] }; }
 // Where the four elevations go around the plan: { d, O, ex, ey } for each view, the roof toward the plan.
 export function elevationPlacements(elements, wall, p, H, centerOf = wallCenter) {
   const walls = elements.filter((e) => e.type === 'wall');
+  // how tall it gets: the walls, or the highest roof or parapet
+  let tall = H;
+  for (const r of elements) if (r.type === 'roof' && r.pts && r.pts.length >= 3) {
+    const g = roofGeometry(r);
+    for (const q of g.eave) tall = Math.max(tall, g.zAt(q));
+    for (const q of g.parapets) tall = Math.max(tall, q.top);
+    for (const f of g.facets) for (const q of f.poly) tall = Math.max(tall, f.plane.z(q));
+  }
+  // what the plan reaches out to: walls, roofs, patios and decks, ground spots and dimensions
+  const reach = [];
+  for (const w of walls) for (const q of centerOf(w)) reach.push([q, w.thick / 2]);
+  for (const e of elements) {
+    if (e.type === 'roof' && e.pts && e.pts.length >= 3) for (const q of roofGeometry(e).eave) reach.push([q, 0]);
+    if (e.type === 'patio' && e.pts) for (const q of e.pts) reach.push([q, 0]);
+    if (e.type === 'dim') for (const q of (e.pts || [e.a, e.b]).filter(Boolean)) reach.push([q, Math.abs(e.off || 0) + 24]);
+    if (e.type === 'spot' && e.p) reach.push([e.p, 24]);
+  }
   return elevationDirections(wall, p, centerOf).map((d) => {
     let zmax = -Infinity;
-    for (const w of walls) for (const q of centerOf(w)) zmax = Math.max(zmax, dot(q, d) + w.thick / 2);
-    const ground = zmax + GAP + H;
+    for (const [q, pad] of reach) zmax = Math.max(zmax, dot(q, d) + pad);
+    const ground = zmax + GAP + tall;
     return { d, O: [d[0] * ground, d[1] * ground], ex: [d[1], -d[0]], ey: [-d[0], -d[1]] };
   });
 }
