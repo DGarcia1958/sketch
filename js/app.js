@@ -813,6 +813,7 @@ let pendingDoor = null;        // door waiting for its handing tap { wallId, s0,
 let stretchBox = null;         // Stretch tool: { x0, y0, x1, y1 } in world inches
 let freeHeld = false;          // Q held down on a keyboard: snapping and sticky holds are off
 let elevPick = false;          // Select tool: waiting for the wall the elevations are square to
+let elevFresh = null;          // every side has an elevation: { all (placements), H } while a side to make afresh is picked
 let matchPick = null;          // Match: waiting for a tap on a fill (its color) or a line (its weight): { what, use }
 let texPick = null;            // Fill tool: lining up a floor's pattern { id, origin } (origin once the first point is tapped)
 let dimMeasure = 'auto';      // Dimension tool: how the string being picked measures: 'auto', 'straight', 'u' or 'v' (see dimFrame)
@@ -4148,7 +4149,7 @@ function elevationsFrom(wp) {
   const titles = new Set(doc.elements.filter((x) => x.type === 'text' && !x.elevOf && / ELEVATION$/.test(x.text || '')).map((x) => x.text.trim().toUpperCase()));
   const has = (pl) => lives.some((x) => x.d[0] * pl.d[0] + x.d[1] * pl.d[1] > 0.999) || titles.has(`${compass(pl.d, north)} ELEVATION`);
   const made = all.filter((pl) => !has(pl)).map((pl) => ({ id: uid(), type: 'elev', ...pl, H, hidden: [] }));
-  if (!made.length) { toast('Every side already has an elevation (live or detached). Delete one to make it afresh.', 5000); renderOptions(); return; }
+  if (!made.length) { elevFresh = { all, H }; renderOptions(); return; } // (then: which side to make afresh)
   commit([...doc.elements, ...made]);
   selection.clear();
   renderOptions();
@@ -4581,7 +4582,7 @@ function nudgeSelection(dx, dy) {
 // ---------- toolbar ----------
 function setTool(t) {
   prefs.tool = t; savePrefs();
-  texPick = null; elevPick = false; matchPick = null; patioEdgePick = null;
+  texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
   if (t !== 'area') patioMode = false;
   if (t !== 'roof') { roofPts = []; roofPick = null; roofEdge = null; roofMixed = null; roofDrag = null; }
   if (t !== 'dim') { dimLast = null; dimMeasure = 'auto'; dimEdit = null; }
@@ -5353,6 +5354,22 @@ function renderOptionsBar() {
         selectMore = false;
         button('Clean up joints', cleanupJoints);
         if (doc && doc.elements.some((e) => e.type === 'wall')) {
+          if (elevFresh) {
+            // every side has one: make a fresh live copy of the side picked (beside any edited one)
+            const north = northOf(doc);
+            label('Every side already has an elevation. Make a fresh copy of:');
+            for (const pl of elevFresh.all) {
+              const nm = compass(pl.d, north);
+              button(nm[0] + nm.slice(1).toLowerCase(), () => {
+                const H = elevFresh.H; elevFresh = null;
+                commit([...doc.elements, { id: uid(), type: 'elev', ...pl, H, hidden: [] }]);
+                selection.clear(); renderOptions(); fitView();
+                toast(`A fresh ${nm.toLowerCase()} elevation added (live). Your other one is untouched.`, 4000);
+              });
+            }
+            button('Cancel', () => { elevFresh = null; renderOptions(); });
+            break;
+          }
           if (!elevPick) {
             button('Make elevations…', () => { elevPick = true; renderOptions(); });
             if (elevationGroups().length || doc.elements.some((e) => e.type === 'elev')) button('Arrange elevations', arrangeElevations);
