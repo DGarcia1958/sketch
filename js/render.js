@@ -806,10 +806,10 @@ function drawTexture(ctx, f, s, ink) {
     // stucco: a fine, dense, random stipple (the same in every 2' square, from its place; a 12' repeat)
     const C = 24, rnd = (a, b, k) => { const x = Math.sin(a * 91.7 + b * 263.3 + k * 37.1) * 43758.5453; return x - Math.floor(x); };
     ctx.stroke(); ctx.globalAlpha = 0.45; ctx.fillStyle = ink; ctx.beginPath();
-    const dot = Math.max(0.15, 0.45 / s);
+    const dot = Math.max(0.1, 0.33 / s);
     for (let i = Math.floor(u0 / C); i * C <= u1; i++) for (let j = Math.floor(v0 / C); j * C <= v1; j++) {
       const im = ((i % 6) + 6) % 6, jm = ((j % 6) + 6) % 6;
-      for (let k = 0; k < 45; k++) { const x = i * C + rnd(im, jm, k) * C, y = j * C + rnd(jm + 7, im, k + 50) * C, r = dot * (0.6 + rnd(im, jm, k + 90) * 0.8); ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
+      for (let k = 0; k < 60; k++) { const x = i * C + rnd(im, jm, k) * C, y = j * C + rnd(jm + 7, im, k + 50) * C, r = dot * (0.6 + rnd(im, jm, k + 90) * 0.8); ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
     }
     ctx.fill(); ctx.beginPath();
   } else if (SQUARE_TILES[f.texture]) {
