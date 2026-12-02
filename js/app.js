@@ -2756,7 +2756,10 @@ function hslToRgb(h, sat, l) {
 const picker = { h: 45, s: 80, l: 60, a: 0.35, done: null, kind: 'room' };
 function openColorPicker(kind, done) {
   picker.kind = kind; picker.done = done;
-  picker.a = kind === 'wall' ? 1 : 0.35;
+  // opens on the last color used for this kind of fill
+  const last = prefs.lastPick && prefs.lastPick[kind];
+  if (last) Object.assign(picker, { h: last.h, s: last.s, l: last.l, a: last.a });
+  else picker.a = kind === 'wall' ? 1 : 0.35;
   const panel = $('#color-panel');
   syncPicker(true);
   panel.hidden = false;
@@ -2809,6 +2812,7 @@ function syncPicker(redrawWheel) {
   $('#cp-use').addEventListener('click', () => {
     const key = `c:${Math.round(picker.h)},${Math.round(picker.s)},${picker.l},${picker.a}`;
     prefs.customColors = [key, ...prefs.customColors.filter((k) => k !== key)].slice(0, 6);
+    prefs.lastPick = { ...(prefs.lastPick || {}), [picker.kind]: { h: picker.h, s: picker.s, l: picker.l, a: picker.a } };
     savePrefs();
     $('#color-panel').hidden = true;
     if (picker.done) picker.done(key);
