@@ -687,6 +687,7 @@ export function drawElements(ctx, elements, opts) {
       L.stroke();
     }
     if (l.arrowStart || l.arrowEnd) drawArrows(L, l, weight, s, opts.lineArrowScale || opts.arrowScale || opts.annoScale || s);
+    if (l.earth) drawEarth(L, l.pts, l.earth, s, weight); // (a detached elevation's ground line)
   }
   L.restore();
 
@@ -1120,6 +1121,24 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
     ctx.restore();
   }
 }
+// The ground under an elevation's ground line: a band below it (the way down is down, a unit
+// vector), shading from the line's ink to nothing, following the line through its steps.
+const EARTH_PX = 9;
+function drawEarth(ctx, pts, down, s, lineW) {
+  ctx.save();
+  ctx.setLineDash([]); ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  const N = 9, band = EARTH_PX / s, top = lineW / 2 / s, step = band / N;
+  ctx.lineWidth = step * 1.15;
+  const a0 = ctx.globalAlpha;
+  for (let i = 0; i < N; i++) {
+    const o = top + step * (i + 0.5);
+    ctx.globalAlpha = a0 * 0.7 * (1 - i / N);
+    ctx.beginPath();
+    pts.forEach((p, k) => { const q = [p[0] + down[0] * o, p[1] + down[1] * o]; if (k) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); });
+    ctx.stroke();
+  }
+  ctx.restore();
+}
 // Live elevations: their lines and notes, projected from the plan (see elevHook).
 // erasingKeys: "elevId|key" of lines the eraser is over, shown in the eraser's colour.
 function drawLiveElevations(ctx, elements, s, inkFor, erasingKeys) {
@@ -1135,6 +1154,7 @@ function drawLiveElevations(ctx, elements, s, inkFor, erasingKeys) {
       ctx.lineWidth = (l.w ?? LINE_WEIGHTS[l.weight] ?? 2) / s;
       ctx.setLineDash(l.dash ? [5 / s, 4 / s] : []);
       pathPolyline(ctx, l.pts, false); ctx.stroke();
+      if (l.earth) drawEarth(ctx, l.pts, l.earth, s, l.w ?? 3.5);
     }
     ctx.restore();
     for (const t of v.texts) drawTextEl(ctx, t, ink);

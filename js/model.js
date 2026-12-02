@@ -319,7 +319,12 @@ export function uprightText(el) {
 // Returns a copy of el with every point passed through f. Openings ride on their wall.
 export function transformElement(el, f) {
   const mapPt = (p) => { const q = f(p); return p.length > 2 ? [q[0], q[1], p[2]] : q; };
-  if (el.type === 'line' || el.type === 'wall') return { ...el, pts: el.pts.map(mapPt), ...(el.skel ? { skel: el.skel.map(mapPt) } : {}) };
+  if (el.type === 'line' || el.type === 'wall') {
+    // (a ground line's shading turns with it: its way down follows how the map turns a unit step)
+    let earth = null;
+    if (el.earth) { const o = f(el.pts[0]), q = f(add(el.pts[0], el.earth)), L = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1; earth = [(q[0] - o[0]) / L, (q[1] - o[1]) / L]; }
+    return { ...el, pts: el.pts.map(mapPt), ...(el.skel ? { skel: el.skel.map(mapPt) } : {}), ...(earth ? { earth } : {}) };
+  }
   if (el.type === 'fill') return { ...el, pts: el.pts.map(mapPt), seed: f(el.seed), holes: (el.holes || []).map((h) => h.map(mapPt)) };
   if (el.type === 'text' || el.type === 'furn') {
     // position follows the point; rotation follows how the map turns a unit step

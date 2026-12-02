@@ -401,7 +401,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
   for (const t of stretches) roof.draw(t, line);
   }
   // Ground line, heavier, running on past both ends (following the ground where it slopes)
-  if (!spots.length && !patios.length) line([[xmin - RUN_ON, 0], [xmax + RUN_ON, 0]], 'heavy', 'G', { w: 9 });
+  if (!spots.length && !patios.length) line([[xmin - RUN_ON, 0], [xmax + RUN_ON, 0]], 'heavy', 'G', { w: 4.5, earth: true });
   else {
     // (every 6", and both sides of any step, so a patio's ends stay crisp)
     const xs = (i) => xmin + (i + 0.5) * STEP;
@@ -412,7 +412,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
       else if (i % 12 === 0) pts.push([xs(i), gline[i]]);
     }
     pts.push([xmax, gline[n - 1]], [xmax + RUN_ON, gline[n - 1]]);
-    line(pts, 'heavy', 'G', { w: 9 });
+    line(pts, 'heavy', 'G', { w: 4.5, earth: true });
   }
   // Patios: the top of each front edge seen, and its ends down to the ground; where a patio meets a
   // wall behind it, a light line along the wall's foot

@@ -3906,7 +3906,7 @@ function elevView(e) {
     if (it.k === 'pick') { v.pick = it.at; continue; }
     if (hidden.has(it.key) || hidden.has(it.key.split('~')[0])) continue;
     if (it.k === 'door') { v.doors.push(it); continue; }
-    if (it.k === 'line') v.lines.push({ key: it.key, pts: it.pts.map(([x, h]) => P(x, h)), weight: it.weight, w: it.w, faint: it.faint, dash: it.dash });
+    if (it.k === 'line') v.lines.push({ key: it.key, pts: it.pts.map(([x, h]) => P(x, h)), weight: it.weight, w: it.w, faint: it.faint, dash: it.dash, ...(it.earth ? { earth: [-e.ey[0], -e.ey[1]] } : {}) });
     else if (it.k === 'text') {
       if (it.key === 'T:title') v.title = it.text;
       v.texts.push(uprightText({ id: `${e.id}:${it.key}`, type: 'text', key: it.key, p: P(it.x, it.hTop), text: it.text, h: it.h, bold: it.bold, angle: ang }));
@@ -4002,7 +4002,7 @@ function setWindowMullion(e, opId, axis, pos, len) {
 function detachElevation(e) {
   // (each line on its own, not grouped: ready to edit)
   const v = elevView(e);
-  const lines = v.lines.map((l) => ({ id: uid(), type: 'line', pts: l.pts, weight: l.weight, ...(l.w != null ? { w: l.w } : {}), ...(l.faint ? { faint: true } : {}), ...(l.dash ? { dash: 'dashed' } : {}) }));
+  const lines = v.lines.map((l) => ({ id: uid(), type: 'line', pts: l.pts, weight: l.weight, ...(l.w != null ? { w: l.w } : {}), ...(l.earth ? { earth: l.earth } : {}), ...(l.faint ? { faint: true } : {}), ...(l.dash ? { dash: 'dashed' } : {}) }));
   const texts = v.texts.map((t) => ({ id: uid(), type: 'text', p: t.p, text: t.text, h: t.h, bold: t.bold, angle: t.angle }));
   commit([...doc.elements.filter((x) => x.id !== e.id).map((x) => { if (x.elevOf !== e.id) return x; const n = { ...x }; delete n.elevOf; return n; }), ...lines, ...texts]);
   selection.clear(); renderOptions();
