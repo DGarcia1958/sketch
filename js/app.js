@@ -2996,7 +2996,7 @@ function moveSelectDrag(wp, sp) {
     drag.deg = deg;
     const f = rotateFn(drag.C[0], drag.C[1], (deg * Math.PI) / 180);
     const moving = withAttachedDims(els);
-    preview = keepJoints(els, els.map((el) => (moving.has(el.id) ? turnElement(el, f) : el)));
+    preview = keepJoints(els, els.map((el) => (moving.has(el.id) ? turnElement(el, f) : el)), true);
     return;
   }
   if (drag.kind === 'vertex') {
@@ -3024,7 +3024,7 @@ function moveSelectDrag(wp, sp) {
     drag.d = [dx, dy];
     const f = translateFn(dx, dy);
     const moving = withAttachedDims(els);
-    preview = keepJoints(els, els.map((el) => (moving.has(el.id) ? transformElement(el, f) : el)));
+    preview = keepJoints(els, els.map((el) => (moving.has(el.id) ? transformElement(el, f) : el)), true);
   } else if (drag.kind === 'slide') {
     const L = drag.cum[drag.cum.length - 1];
     let ds = arcPosition(drag.c, drag.cum, wp).s - drag.s;
@@ -3078,8 +3078,8 @@ function endSelectDrag(cancelled) {
   }
   const p = preview;
   preview = null;
-  if (!cancelled && p && d.kind === 'rotate') { if (d.deg) commit(keepJoints(doc.elements, p)); return; }
-  if (!cancelled && p && (d.kind === 'vertex' || d.moved)) commit(keepJoints(doc.elements, p));
+  if (!cancelled && p && d.kind === 'rotate') { if (d.deg) commit(keepJoints(doc.elements, p, true)); return; }
+  if (!cancelled && p && (d.kind === 'vertex' || d.moved)) commit(keepJoints(doc.elements, p, d.kind !== 'vertex'));
   else if (!cancelled && d.kind === 'move' && !d.moved && d.untap) {
     const g = d.untap.group;
     for (const e of doc.elements) if (e.id === d.untap.id || (g && e.group === g)) selection.delete(e.id);
@@ -3166,10 +3166,12 @@ function moveEndTo(e, atStart, P) {
   const q = atStart ? e.pts[0] : e.pts[e.pts.length - 1];
   q[0] += P[0] - cur[0]; q[1] += P[1] - cur[1];
 }
-function keepJoints(before, after) {
-  const joints = captureJoints(before);
-  if (!joints.length) return after;
+// wallsOnly: only walls keep their joints (moving or turning selected lines leaves the lines they
+// touch where they are; walls still stay joined)
+function keepJoints(before, after, wallsOnly = false) {
   const prevById = new Map(before.map((e) => [e.id, e]));
+  const joints = captureJoints(before).filter((j) => !wallsOnly || (prevById.get(j.x) || {}).type === 'wall');
+  if (!joints.length) return after;
   const changed = new Set(after.filter((e) => prevById.get(e.id) !== e).map((e) => e.id));
   if (!changed.size) return after;
   // pieces are copied only when a joint actually touches them
@@ -3625,7 +3627,7 @@ function rotateSelection(deg) {
   if (!b) return;
   const f = rotateFn((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (deg * Math.PI) / 180);
   const moving = withAttachedDims(doc.elements);
-  commit(keepJoints(doc.elements, doc.elements.map((e) => (moving.has(e.id) ? turnElement(e, f) : e))));
+  commit(keepJoints(doc.elements, doc.elements.map((e) => (moving.has(e.id) ? turnElement(e, f) : e)), true));
 }
 // ---------- elevations ----------
 // The elevation groups in the drawing (each made by Make elevations, still grouped), by title.
@@ -4506,7 +4508,7 @@ function showFreeBadge(on) {
 function nudgeSelection(dx, dy) {
   const f = translateFn(dx, dy);
   const moving = withAttachedDims(doc.elements);
-  commit(keepJoints(doc.elements, doc.elements.map((e) => (moving.has(e.id) ? transformElement(e, f) : e))));
+  commit(keepJoints(doc.elements, doc.elements.map((e) => (moving.has(e.id) ? transformElement(e, f) : e)), true));
   renderFloatBar();
 }
 
