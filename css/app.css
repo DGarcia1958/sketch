@@ -57,6 +57,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   background: var(--bar2); border-bottom: 1px solid var(--line);
 }
 #options .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+#options .label.do { color: var(--accent); }
 
 #main { flex: 1; display: flex; min-height: 0; }
 #rail {

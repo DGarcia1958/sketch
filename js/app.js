@@ -5031,7 +5031,8 @@ floatBar.addEventListener('pointerdown', (e) => e.stopPropagation());
 const arrowsItems = [['none', 'None'], ['start', '← Start'], ['end', 'End →'], ['both', '↔ Both']];
 const dashItems = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['center', 'Center']];
 function makeOptionHelpers(box) {
-  const label = (t) => { const s = document.createElement('span'); s.className = 'label'; s.textContent = t; box.append(s); };
+  // (a "do this" instruction — Tap…, Draw…, Drag… — shows in the accent yellow, so it isn't missed)
+  const label = (t) => { const s = document.createElement('span'); s.className = /(^|[:·]\s*)(tap|draw|drag|pick|choose|trace|hold|press|put|move|type|enter|now tap)\b/i.test(t) ? 'label do' : 'label'; s.textContent = t; box.append(s); };
   const seg = (items, get, set) => {
     const el = document.createElement('div'); el.className = 'seg';
     for (const [v, text] of items) { const b = document.createElement('button'); b.dataset.v = v; b.textContent = text; el.append(b); }
