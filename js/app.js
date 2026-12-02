@@ -4587,6 +4587,13 @@ function showFreeBadge(on) {
   placeBadge(freeBadge);
 }
 // Moves the selection (with dimensions attached to it) by dx, dy inches.
+// Stretch tool: moves what's in the selection by an exact amount, as a drag would
+function stretchBy(dx, dy) {
+  if (!stretchBox) { movePanel.hidden = true; return; }
+  commit(keepJoints(doc.elements, stretchElements(doc.elements, stretchBox, dx, dy)));
+  stretchBox = shiftRegion(stretchBox, dx, dy);
+  renderOptions(); requestRender();
+}
 function nudgeSelection(dx, dy) {
   const f = translateFn(dx, dy);
   const moving = withAttachedDims(doc.elements);
@@ -5311,7 +5318,10 @@ function renderOptionsBar() {
     case 'stretch':
       // (its settings live in the pop-up; this shows them and reopens it)
       toolPopButton('stretch', box);
-      if (stretchBox) button('Clear', () => { stretchBox = null; renderOptions(); requestRender(); });
+      if (stretchBox) {
+        button('Move…', () => openMovePanel(stretchBy, 'Stretch by'));
+        button('Clear', () => { stretchBox = null; movePanel.hidden = true; renderOptions(); requestRender(); });
+      }
       label(stretchBox
         ? `Drag inside the selection to move what's in it; walls and lines crossing its edge stretch.${prefs.stretchAdd ? ' Draw another shape to add to it.' : ''}`
         : (prefs.stretchShape === 'box' ? 'Draw a box around the part of the drawing to move' : 'Draw a loop around the part of the drawing to move'));
@@ -5655,10 +5665,12 @@ stylePanel.addEventListener('pointerdown', (e) => e.stopPropagation());
 movePanel.addEventListener('pointerdown', (e) => e.stopPropagation());
 // Move the selection an exact distance (in 1/2" steps) along the grid lines: a distance,
 // then a direction; the panel stays open for more moves.
-function openMovePanel() {
+// onMove(dx, dy): what a tap on an arrow does (the selection moves, unless told otherwise)
+function openMovePanel(onMove = nudgeSelection, title = 'Move selection') {
+  if (typeof onMove !== 'function') onMove = nudgeSelection; // (called from a click: gets the event)
   closePopovers();
   movePanel.innerHTML = '';
-  const h = document.createElement('h3'); h.textContent = 'Move selection'; movePanel.append(h);
+  const h = document.createElement('h3'); h.textContent = title; movePanel.append(h);
   const dist = document.createElement('div'); dist.className = 'dist';
   const input = document.createElement('input'); input.type = 'text'; input.inputMode = 'decimal';
   input.value = formatHalf(prefs.moveDist || 12);
@@ -5680,7 +5692,7 @@ function openMovePanel() {
         const n = val();
         if (!n) { toast('Enter a distance, like 42.5 or 3\'6 1/2'); return; }
         prefs.moveDist = n; savePrefs(); input.value = formatHalf(n);
-        nudgeSelection((dx * c - dy * sn) * n, (dx * sn + dy * c) * n);
+        onMove((dx * c - dy * sn) * n, (dx * sn + dy * c) * n);
       });
       g.append(b);
     }
