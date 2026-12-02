@@ -191,7 +191,7 @@ function attemptRoom(elements, seed, tol, win = null) {
     const next = mask.slice();
     for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
       const i = y * W + x;
-      if (!mask[i] && (mask[i - 1] || mask[i + 1] || mask[i - W] || mask[i + W])) next[i] = 1;
+      if (!mask[i] && (mask[i - 1] || mask[i + 1] || mask[i - W] || mask[i + W] || mask[i - W - 1] || mask[i - W + 1] || mask[i + W - 1] || mask[i + W + 1])) next[i] = 1; // (all eight neighbours: square corners stay square)
     }
     mask = next;
   }

@@ -553,9 +553,21 @@ export function drawElements(ctx, elements, opts) {
   const prep = prepareWalls(elements);
   const outerEnds = (p) => p.joins.map((j, k) => (p.patches[k] ? -p.patches[k].back : j.kind === 'corner' ? p.inner[k] + lw : j.kind === 'tee' ? p.inner[k] : j.kind === 'free' ? lw : 0));
 
-  // Room fills sit underneath everything.
+  // Room fills sit underneath everything. Glass (a window drawn on an elevation) clears every
+  // other fill where it is, so it reads like a window's glass: the paper and grid show through.
+  const glass = elements.filter((f) => f.type === 'fill' && f.texture === 'glass' && f.pts && f.pts.length >= 3);
+  const clipGlass = () => {
+    ctx.beginPath(); ctx.rect(-1e7, -1e7, 2e7, 2e7);
+    for (const f of glass) { ctx.moveTo(f.pts[0][0], f.pts[0][1]); for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i][0], f.pts[i][1]); ctx.closePath(); }
+    ctx.clip('evenodd');
+  };
   for (const f of elements) {
     if (f.type !== 'fill' || !f.pts || f.pts.length < 3) continue;
+    if (f.texture === 'glass') {
+      if (opts.dimmed?.has(f.id)) { ctx.beginPath(); ctx.moveTo(f.pts[0][0], f.pts[0][1]); for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i][0], f.pts[i][1]); ctx.closePath(); ctx.fillStyle = 'rgba(255,120,120,0.35)'; ctx.fill(); }
+      continue;
+    }
+    if (glass.length) { ctx.save(); clipGlass(); }
     ctx.beginPath();
     for (const ring of [f.pts, ...(f.holes || [])]) {
       ctx.moveTo(ring[0][0], ring[0][1]);
@@ -573,6 +585,7 @@ export function drawElements(ctx, elements, opts) {
     }
     if (f.color || dim) { ctx.fillStyle = dim ? 'rgba(255,120,120,0.35)' : f.color; ctx.fill('evenodd'); }
     if (f.texture && f.texture !== 'none') drawTexture(ctx, f, s, ink);
+    if (glass.length) ctx.restore();
   }
 
   const edges = doorEdges(elements, byId, !!opts.live, opts.onEdgesLate);
@@ -742,7 +755,7 @@ export function drawElements(ctx, elements, opts) {
 //   t12    12"×12" tile, grid
 //   t24    24"×24" tile, grid
 // (t2x12 running bond and t18 grid are still drawn for fills made with them earlier)
-export const TEXTURES = { plank: 'Wood 4"', plank6: 'Wood 6"', concrete: 'Concrete', stucco: 'Stucco', metal: 'Metal siding', t12: 'Tile 12×12', t24: 'Tile 24×24' };
+export const TEXTURES = { plank: 'Wood 4"', plank6: 'Wood 6"', concrete: 'Concrete', stucco: 'Stucco', metal: 'Metal siding', t12: 'Tile 12×12', t24: 'Tile 24×24', glass: 'Glass' };
 const SQUARE_TILES = { t12: 12, t18: 18, t24: 24 };
 // Floor patterns: the repeat (along the boards / rows, and across them), in inches.
 const TEX_REPEAT = { plank: [4, 4], plank6: [6, 6], concrete: [24, 24], stucco: [24, 24], metal: [2.5, 2.5], t2x12: [12, 2], t12: [12, 12], t18: [18, 18], t24: [24, 24] };
@@ -879,7 +892,7 @@ function doorEdges(elements, byId, live, onLate) {
   return out;
 }
 function doorEdgesNow(elements, byId) {
-  const floors = elements.filter((e) => e.type === 'fill' && e.pts && e.texture && e.texture !== 'none');
+  const floors = elements.filter((e) => e.type === 'fill' && e.pts && e.texture && e.texture !== 'none' && e.texture !== 'glass');
   const out = [];
   for (const op of elements) {
     if (op.type !== 'opening' || op.kind !== 'door') continue;

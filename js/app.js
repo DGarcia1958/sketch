@@ -2677,7 +2677,9 @@ function fillAt(wp) {
     return;
   }
   // Room: pick an existing fill, or trace a new one.
-  const existing = [...doc.elements].reverse().find((x) => x.type === 'fill' && pointInFill(wp, x));
+  // (with Glass chosen, a tap inside a wall's stucco or another finish makes glass there, in the lines around it)
+  const glassing = prefs.fillTexture === 'glass';
+  const existing = [...doc.elements].reverse().find((x) => x.type === 'fill' && pointInFill(wp, x) && (!glassing || x.texture === 'glass'));
   if (existing) {
     selection.add(existing.id);
     renderOptions(); requestRender();
@@ -2690,8 +2692,9 @@ function fillAt(wp) {
   log(`room fill ${room ? room.pts.length + ' pts, ' + room.holes.length + ' holes' : 'none'} in ${Math.round(performance.now() - t0)}ms`);
   if (!room) { toast('No closed room here. Walls or lines must enclose the area (gaps up to 2\' are bridged; doors count as closed).'); renderOptions(); return; }
   // New fills go first so they draw beneath everything else.
-  const el = { id: uid(), type: 'fill', seed: wp, pts: room.pts, holes: room.holes, color: pal.room };
-  if (tex) {
+  const el = { id: uid(), type: 'fill', seed: wp, pts: room.pts, holes: room.holes, color: tex === 'glass' ? null : pal.room };
+  if (tex === 'glass') el.texture = 'glass';
+  else if (tex) {
     el.texture = tex; el.texAngle = prefs.fillTexAngle || 0;
     // next to a room with the same floor: carry that floor on through, lined up with it
     const nb = neighbourFloor(el);
@@ -2879,7 +2882,7 @@ function startSelectDrag(wp, sp) {
     const p = near ? pick : topPick || pick;
     if (p) {
       elevWallPick = { elevId: selEl.id, wallId: p.wallId };
-      if (near || topPick) drag = { kind: 'wallTop', elevId: selEl.id, wallId: p.wallId, h0: p.top };
+      if (near || topPick) drag = { kind: 'wallTop', elevId: selEl.id, wallId: p.wallId, h0: p.top, t0: performance.now(), sp0: sp };
       renderOptions(); requestRender();
       return;
     }
@@ -2989,6 +2992,13 @@ function moveSelectDrag(wp, sp) {
   if (drag.kind === 'wallTop') {
     const e = els.find((x) => x.id === drag.elevId);
     if (!e) return;
+    // (only on purpose: hold on the wall's top a moment first; a quick drag there changes nothing)
+    if (!drag.armed) {
+      if (drag.dead) return;
+      const far = Math.hypot(sp[0] - drag.sp0[0], sp[1] - drag.sp0[1]) > 6;
+      if (performance.now() - drag.t0 < 450) { if (far) { drag.dead = true; toast('To change a wall\'s height, hold on its top line a moment, then drag', 3500); } return; }
+      drag.armed = true;
+    }
     let h = toElevLocal(e, wp)[1];
     h = Math.max(12, freeHeld ? h : Math.round(h * 2) / 2);
     drag.newH = h; drag.moved = true;
