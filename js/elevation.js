@@ -589,6 +589,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
           if (ok && a == null) a = hh;
           if ((!ok || hh >= g.hi) && a != null) { const b = ok ? hh : hh - 1; if (b - a > 0.5) out2.push([a, b]); a = null; }
         }
+        if (a != null && g.hi - a > 0.5) out2.push([a, g.hi]); // (still showing at its top)
       }
       out2.sort((p, q) => p[0] - q[0]);
       const m = [];
@@ -600,7 +601,9 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     for (let i = 0; i < n; i++) {
       const x = xmin + (i + 0.5) * STEP, next = [];
       for (const [a, b] of vis(i, x)) {
-        const ch = active.find((c) => !c.taken && c.a < b - 0.5 && c.b > a + 0.5 && Math.abs(c.a - a) < 4 && Math.abs(c.b - b) < 4);
+        // (the run in the column before that overlaps it most carries on into it)
+        let ch = null, best = 0.5;
+        for (const c of active) { if (c.taken) continue; const ov = Math.min(c.b, b) - Math.max(c.a, a); if (ov > best) { best = ov; ch = c; } }
         if (ch) { ch.taken = true; ch.top.push([x, b]); ch.bot.push([x, a]); ch.a = a; ch.b = b; next.push(ch); }
         else next.push({ top: [[x - STEP / 2, b], [x, b]], bot: [[x - STEP / 2, a], [x, a]], a, b, taken: true });
       }
@@ -616,7 +619,10 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
       if (c.top.length < 3) continue;
       const T = simplifyIdx(c.top, 0.25).map((q) => c.top[q]), B = simplifyIdx(c.bot, 0.25).map((q) => c.bot[q]);
       const pts = [...T, ...B.reverse()];
-      const hs = holes.filter((o) => inPoly([(o.x0 + o.x1) / 2, (o.h0 + o.h1) / 2], pts)).map((o) => [[o.x0, o.h0], [o.x1, o.h0], [o.x1, o.h1], [o.x0, o.h1]]);
+      // every door and window that overlaps it (a hole reaching past its edge is fine: see drawTexture)
+      let px0 = Infinity, px1 = -Infinity, ph0 = Infinity, ph1 = -Infinity;
+      for (const q of pts) { px0 = Math.min(px0, q[0]); px1 = Math.max(px1, q[0]); ph0 = Math.min(ph0, q[1]); ph1 = Math.max(ph1, q[1]); }
+      const hs = holes.filter((o) => o.x1 > px0 && o.x0 < px1 && o.h1 > ph0 && o.h0 < ph1).map((o) => [[o.x0, o.h0], [o.x1, o.h0], [o.x1, o.h1], [o.x0, o.h1]]);
       out.push({ k: 'stucco', key: `MS:${k++}`, pts, holes: hs });
     }
   } else if (look.walls !== 'none') wallMaterial(look.walls, stretches, top, holes, (p, w, k, e = {}) => line(p, w, k, { ...e, cls: 'mat' }), bottomAt);

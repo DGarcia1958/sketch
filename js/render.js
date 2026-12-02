@@ -756,6 +756,7 @@ export function centredOrigin(f) {
   const u = (u0 + u1) / 2 - pu / 2, v = (v0 + v1) / 2 - pv / 2;
   return [u * c - v * sn, u * sn + v * c];
 }
+const u0Box = (f) => Math.min(...f.pts.map((p) => p[0])), v0Box = (f) => Math.min(...f.pts.map((p) => p[1]));
 function drawTexture(ctx, f, s, ink) {
   // anchored to the drawing's origin, so floors with the same texture and angle line up room to room
   // (unless the floor has been lined up on a point of its own, f.texOrigin, or centred in its room)
@@ -767,9 +768,16 @@ function drawTexture(ctx, f, s, ink) {
     u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
   }
   ctx.save();
+  // its outline, then less its holes (each its own cut, so one reaching past the outline still just cuts)
   ctx.beginPath();
-  for (const ring of [f.pts, ...(f.holes || [])]) { ctx.moveTo(ring[0][0], ring[0][1]); for (let i = 1; i < ring.length; i++) ctx.lineTo(ring[i][0], ring[i][1]); ctx.closePath(); }
-  ctx.clip('evenodd');
+  ctx.moveTo(f.pts[0][0], f.pts[0][1]); for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i][0], f.pts[i][1]); ctx.closePath();
+  ctx.clip();
+  if ((f.holes || []).length) {
+    ctx.beginPath();
+    ctx.rect(u0Box(f) - 1e5, v0Box(f) - 1e5, 2e5, 2e5);
+    for (const ring of f.holes) { ctx.moveTo(ring[0][0], ring[0][1]); for (let i = 1; i < ring.length; i++) ctx.lineTo(ring[i][0], ring[i][1]); ctx.closePath(); }
+    ctx.clip('evenodd');
+  }
   ctx.translate(A[0], A[1]); ctx.rotate(a);
   // (wood boards are closer together than tile joints, so they're drawn fainter)
   const wood = f.texture === 'plank' || f.texture === 'plank6';
