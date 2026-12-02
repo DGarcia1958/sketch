@@ -174,21 +174,26 @@ function titleBlock(ctx, L, opts, ink) {
 const PAD = 0.16;
 // Title (its own size, shrunk if needed to fit its box) with the date under it.
 function titleCell(ctx, x, y, w, h, opts) {
-  const title = (opts.title_text || opts.name || 'Untitled').toUpperCase();
+  // one or two lines, as typed for the sheet
+  const lines = [opts.title_text, opts.title2].filter(Boolean).map((t) => t.toUpperCase());
+  if (!lines.length) lines.push((opts.name || 'Untitled').toUpperCase());
+  const widest = (hh) => Math.max(...lines.map((t) => measureText(t, hh).w));
   let th = opts.titleH || 0.24;
-  const room = w - 2 * PAD;
-  th = Math.min(th, (th * room) / Math.max(1e-6, measureText(title, th).w), h - 0.46);
-  const ty = y + 0.12;
+  let room = w - 2 * PAD;
   // the sheet's number, large, at the right of the title box
   if (opts.sheetNo) {
     const nh = Math.min(0.34, h - 0.3), nw = measureText(opts.sheetNo, nh).w;
     text(ctx, opts.sheetNo, x + w - PAD - nw, y + (h - nh) / 2, nh, true);
-    th = Math.min(th, (th * (room - nw - 0.2)) / Math.max(1e-6, measureText(title, th).w));
+    room -= nw + 0.2;
   }
-  text(ctx, title, x + PAD, ty, th, true);
-  if (opts.noDate) { text(ctx, title, x + PAD, ty, th, true); return; } // (the dates box has them)
+  const n = lines.length, GAP = 0.4; // (space between lines, as a share of the letter height)
+  const dateRoom = opts.noDate ? 0.12 : 0.34; // (below the title: the date, or just a margin)
+  th = Math.min(th, (th * room) / Math.max(1e-6, widest(th)), (h - 0.12 - dateRoom) / (n + GAP * (n - 1)));
+  const ty = y + 0.12;
+  lines.forEach((t, k) => text(ctx, t, x + PAD, ty + k * th * (1 + GAP), th, true));
+  if (opts.noDate) return; // (the dates box has them)
   const date = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
-  text(ctx, date, x + PAD, Math.min(ty + th + 0.12, y + h - 0.24), 0.12, false);
+  text(ctx, date, x + PAD, Math.min(ty + th * (n + GAP * (n - 1)) + 0.12, y + h - 0.24), 0.12, false);
 }
 // The scale in words, and the graphic scale bar under it.
 function scaleCell(ctx, x, y, w, h, opts, R, ink) {

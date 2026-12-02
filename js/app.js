@@ -4750,6 +4750,12 @@ TOOL_POPS.export = {
     const show = section('Show');
     for (const [k, text] of [['grid', 'Grid'], ['title', 'Title block']]) { const b = show.button(text, () => set(k)(!E[k])); if (E[k]) b.classList.add('on'); }
     if (E.title) {
+      // the sheet's title, in one or two lines, as typed
+      const ts = section(`Title (sheet ${S.number || ''})`);
+      ts.field('Title, first line', S.title, (v) => { setSheet({ title: v }); renderOptions(); requestRender(); });
+      ts.field('Second line (optional)', S.title2, (v) => { setSheet({ title2: v }); renderOptions(); requestRender(); });
+    }
+    if (E.title) {
       // issue date, then up to four revision dates, as typed (in the box above the sheet number)
       const ds = [...(S.dates || [])];
       const sec = section(`Issue & revision dates (sheet ${S.number || ''})`);
@@ -4942,7 +4948,7 @@ function exportLayout(s = curSheet()) {
   return pageLayout({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, c: s.c }, drawingBounds(doc.elements));
 }
 // What goes in a sheet's title block.
-const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, roofView: sheetRoofView(s), name: doc.name, title_text: s.title || doc.name, sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, north: doc.north });
+const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, roofView: sheetRoofView(s), name: doc.name, title_text: s.title || (s.title2 ? '' : doc.name), title2: s.title2 || '', sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, north: doc.north });
 // A new sheet like the current one, placed just to its right.
 function addSheet() {
   const s = curSheet(), L = exportLayout(s), w = sheetRect(L).w + 24; // the next sheet, 2' along
@@ -5161,9 +5167,11 @@ function renderOptionsBar() {
       button(`${S.number || 'Sheet'}${S.title ? ` ${S.title}` : ''}…`, () => {
         const no = prompt('Sheet number', S.number || '');
         if (no == null) return;
-        const t = prompt('Sheet title', S.title || '');
+        const t = prompt('Sheet title, first line', S.title || '');
         if (t == null) return;
-        setSheet({ number: no.trim(), title: t.trim() }); renderOptions(); requestRender();
+        const t2 = prompt('Sheet title, second line (or leave empty for one line)', S.title2 || '');
+        if (t2 == null) return;
+        setSheet({ number: no.trim(), title: t.trim(), title2: t2.trim() }); renderOptions(); requestRender();
       });
       button('+ Sheet', addSheet);
       if (ss.length > 1) button('Remove sheet', () => { if (!confirm(`Remove sheet ${S.number}? (The drawing itself isn't changed.)`)) return; doc.sheets = ss.filter((x) => x.id !== S.id); curSheetId = null; scheduleSave(); exportReady = null; renderOptions(); showWholePage(); }, 'danger');
