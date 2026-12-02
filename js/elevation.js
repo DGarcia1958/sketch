@@ -118,7 +118,7 @@ export const DEFAULT_LOOK = {
 // site (optional): { floors: [{ id, name, level, height, elements }], spots: [{ p, z }] }: the floors
 // (stacked, each at its level, with its level zones) and the ground's spot elevations. Without it,
 // elements is a single floor at 0 on flat ground.
-export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter, look = DEFAULT_LOOK, site = null) {
+export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter, look = DEFAULT_LOOK, site = null, opts = {}) {
   look = { ...DEFAULT_LOOK, ...look };
   const floors = site && site.floors && site.floors.length ? site.floors : [{ id: 'f1', name: 'Main', level: 0, height: null, elements }];
   const spots = (site && site.spots) || [];
@@ -134,7 +134,8 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
   const baseAt = (w, p) => { const f = floorOfId.get(w.id) || floors[0]; const z = zones.find((q) => q.f === f && inPoly(p, q.z.pts)); return (f.level || 0) + (z ? z.z.level || 0 : 0); };
   const tallOf = (w) => { const f = floorOfId.get(w.id) || floors[0]; return w.h > 0 ? w.h : f.height > 0 ? f.height : H; };
   const complex = floors.length > 1 || zones.length > 0 || spots.length > 0 || roofs.length > 0 || patios.length > 0 || floors.some((f) => f.level);
-  const walls = elements.filter((e) => e.type === 'wall');
+  // (a wall with no length — a stray tap — has no faces, and would only confuse how the others meet)
+  const walls = elements.filter((e) => { if (e.type !== 'wall') return false; const c = centerOf(e); let L = 0; for (let i = 1; i < c.length; i++) L += Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]); return L > 0.5; });
   if (!walls.length) return [];
   const r = [d[1], -d[0]]; // the viewer's right, seen from outside
   // Every face of every wall, as segments: x along r, depth along d (bigger = nearer the viewer).
