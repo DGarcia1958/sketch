@@ -5124,6 +5124,17 @@ function makeOptionHelpers(box) {
   const field = (placeholder, value, onSet) => {
     const i = document.createElement('input'); i.type = 'text'; i.className = 'field'; i.placeholder = placeholder; i.value = value || '';
     i.addEventListener('change', () => onSet(i.value.trim()));
+    // while typing, keep the box above the on-screen keyboard: the pop-up moves to the top of what
+    // can be seen and scrolls the box into view
+    const lift = () => {
+      const pop = i.closest('.popover'), vv = window.visualViewport;
+      if (!pop || !vv || document.activeElement !== i) return;
+      pop.style.top = `${vv.offsetTop + 8}px`;
+      pop.style.maxHeight = `${vv.height - 16}px`;
+      i.scrollIntoView({ block: 'center' });
+    };
+    i.addEventListener('focus', () => { lift(); setTimeout(lift, 350); if (window.visualViewport) visualViewport.addEventListener('resize', lift); });
+    i.addEventListener('blur', () => { if (window.visualViewport) visualViewport.removeEventListener('resize', lift); const pop = i.closest('.popover'); if (pop) pop.style.maxHeight = ''; });
     box.append(i); return i;
   };
   return { label, seg, button, swatches, thicknessSeg, field };
