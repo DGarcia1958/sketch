@@ -14,7 +14,7 @@ import { roofGeometry, edgeKind, roofPlanLines } from './roof.js';
 import { defaultLowEdge, patioLowZ, patioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
 import { WINDOW_STYLES, DOOR_STYLES, mullionAlong } from './estyles.js';
 import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
-import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor } from './export.js';
+import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, viewBox } from './export.js';
 import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
 import { saveDrawing, getDrawing, deleteDrawing, listDrawings, requestPersistence } from './store.js';
@@ -599,6 +599,7 @@ function render() {
     ctx.translate(px0, py0); ctx.scale(R, R);
     drawPageDecor(ctx, L, sheetDecor(curSheet()));
     ctx.restore();
+    drawSheetViews(L, els);
     // the other sheets: outlined, with their numbers (tap one to set it up)
     for (const o of sheetsOf()) {
       if (o.id === curSheet().id) continue;
@@ -805,6 +806,8 @@ let positioningGrid2 = false;
 let spaceDown = false;
 let mousePan = null;
 let drag = null;               // select-tool drag
+let viewPick = null;           // Export: drawing a box around the area a view shows ({ id } to redo a view's area)
+let curViewId = null;          // Export: the view being set up
 let moveReadout = null;        // { d: [dx, dy], at: [sx, sy] } while something is being moved
 let preview = null;            // elements shown while dragging (not yet committed)
 let pendingCut = null;         // first cut of an opening { wallId, s }
@@ -1115,7 +1118,16 @@ canvas.addEventListener('pointerdown', (e) => {
     case 'export': {
       // a tap on another sheet makes it the one being set up
       const other = sheetsOf().find((x) => x.id !== curSheet().id && (() => { const r = sheetRect(exportLayout(x)); return wp[0] >= r.x0 && wp[0] <= r.x0 + r.w && wp[1] >= r.y0 && wp[1] <= r.y0 + r.h; })());
-      if (other) { curSheetId = other.id; exportReady = null; renderOptions(); requestRender(); break; }
+      if (other) { curSheetId = other.id; curViewId = null; viewPick = null; exportReady = null; renderOptions(); requestRender(); break; }
+      // drawing the area for a view
+      if (viewPick) { drag = { kind: 'viewPick', start: wp, cur: wp }; break; }
+      // a view: its box on the sheet moves it on the paper; the outline of its area moves what it shows
+      { const L0 = exportLayout(), vs = curSheet().views || [];
+        const onBox = [...vs].reverse().find((v) => inRect(wp, viewRectOnSheet(v, L0)));
+        if (onBox) { if (curViewId !== onBox.id) { curViewId = onBox.id; renderOptions(); } drag = { kind: 'viewMove', id: onBox.id, start: wp, x0: onBox.x, y0: onBox.y, R: L0.R }; requestRender(); break; }
+        const onSrc = [...vs].reverse().find((v) => inRect(wp, v.src));
+        if (onSrc) { if (curViewId !== onSrc.id) { curViewId = onSrc.id; renderOptions(); } drag = { kind: 'viewSrc', id: onSrc.id, start: wp, src0: onSrc.src }; requestRender(); break; }
+        if (curViewId) { curViewId = null; renderOptions(); requestRender(); } }
       const L = exportLayout(), sh = sheetRect(L);
       const T = L.tb && { x0: sh.x0 + L.tb.x * L.R, y0: sh.y0 + L.tb.y * L.R, x1: sh.x0 + (L.tb.x + L.tb.w) * L.R, y1: sh.y0 + (L.tb.y + L.tb.h) * L.R };
       if (T && wp[0] >= T.x0 && wp[0] <= T.x1 && wp[1] >= T.y0 && wp[1] <= T.y1) drag = { kind: 'title', sheet: sh }; // move the title block to another edge
@@ -1218,6 +1230,14 @@ function onPointerMove(e) {
       const sh = drag.sheet, fx = (wp[0] - sh.x0) / sh.w, fy = (wp[1] - sh.y0) / sh.h;
       const pos = 1 - fx < 1 - fy ? 'right' : 'bottom';
       if (pos !== prefs.export.titlePos) { prefs.export.titlePos = pos; savePrefs(); exportReady = null; }
+    } else if (prefs.tool === 'export' && drag && drag.kind === 'viewPick') {
+      drag.cur = wp;
+    } else if (prefs.tool === 'export' && drag && drag.kind === 'viewMove') {
+      const v = (curSheet().views || []).find((x) => x.id === drag.id), q = 0.125; // (on the paper, in 1/8" steps)
+      if (v) setView(drag.id, clampView({ ...v, x: Math.round((drag.x0 + (wp[0] - drag.start[0]) / drag.R) / q) * q, y: Math.round((drag.y0 + (wp[1] - drag.start[1]) / drag.R) / q) * q }));
+    } else if (prefs.tool === 'export' && drag && drag.kind === 'viewSrc') {
+      const dx = Math.round(wp[0] - drag.start[0]), dy = Math.round(wp[1] - drag.start[1]), o = drag.src0; // (in 1" steps)
+      setView(drag.id, { src: { x0: o.x0 + dx, y0: o.y0 + dy, x1: o.x1 + dx, y1: o.y1 + dy } });
     } else if (prefs.tool === 'export' && drag && drag.kind === 'page') {
       const inc = 6; // the page slides in 6" steps
       setSheet({ c: [drag.c0[0] + Math.round((wp[0] - drag.start[0]) / inc) * inc, drag.c0[1] + Math.round((wp[1] - drag.start[1]) / inc) * inc] });
@@ -1318,7 +1338,16 @@ function endPointer(e, cancelled) {
       endSelectDrag(cancelled);
       break;
     case 'export':
-      if (drag && (drag.kind === 'page' || drag.kind === 'title')) { drag = null; renderOptions(); }
+      if (drag && drag.kind === 'viewPick') {
+        const a = drag.start, c = drag.cur; drag = null;
+        const src = { x0: Math.round(Math.min(a[0], c[0])), y0: Math.round(Math.min(a[1], c[1])), x1: Math.round(Math.max(a[0], c[0])), y1: Math.round(Math.max(a[1], c[1])) };
+        if (!cancelled && src.x1 - src.x0 >= 6 && src.y1 - src.y0 >= 6) {
+          if (viewPick.id) { const v = (curSheet().views || []).find((x) => x.id === viewPick.id); if (v) setView(v.id, clampView({ ...v, src })); }
+          else addView(src);
+          viewPick = null;
+        }
+        renderOptions(); requestRender();
+      } else if (drag && (drag.kind === 'page' || drag.kind === 'title' || drag.kind === 'viewMove' || drag.kind === 'viewSrc')) { drag = null; renderOptions(); }
       break;
     case 'stretch': {
       const d = drag; drag = null;
@@ -4605,6 +4634,7 @@ function nudgeSelection(dx, dy) {
 function setTool(t) {
   prefs.tool = t; savePrefs();
   texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
+  if (t !== 'export') { viewPick = null; curViewId = null; }
   if (t !== 'area') patioMode = false;
   if (t !== 'roof') { roofPts = []; roofPick = null; roofEdge = null; roofMixed = null; roofDrag = null; }
   if (t !== 'dim') { dimLast = null; dimMeasure = 'auto'; dimEdit = null; }
@@ -4926,6 +4956,71 @@ function setSheet(patch, s = curSheet()) {
   doc.sheets = sheetsOf().map((x) => (x.id === s.id ? { ...x, ...patch } : x));
   scheduleSave(); exportReady = null;
 }
+// ---------- views ----------
+// A view: another area of the drawing (src, in drawing inches) shown on the sheet at its own scale,
+// in a box whose top-left is at x, y (paper inches). The drawing itself stays full size.
+const curView = () => (curSheet().views || []).find((v) => v.id === curViewId) || null;
+function setView(id, patch) { setSheet({ views: (curSheet().views || []).map((v) => (v.id === id ? { ...v, ...patch } : v)) }); }
+// A view's box on the sheet, in the drawing's units (where the sheet lies over the drawing)
+function viewRectOnSheet(v, L = exportLayout()) {
+  const b = viewBox(v), sh = sheetRect(L);
+  return { x0: sh.x0 + b.x * L.R, y0: sh.y0 + b.y * L.R, x1: sh.x0 + (b.x + b.w) * L.R, y1: sh.y0 + (b.y + b.h) * L.R };
+}
+const inRect = (p, r) => p[0] >= r.x0 && p[0] <= r.x1 && p[1] >= r.y0 && p[1] <= r.y1;
+// keeps a view's box inside the drawing window (as far as it fits)
+function clampView(v, L = exportLayout()) {
+  const b = viewBox(v), W0 = L.win;
+  return { ...v, x: Math.max(W0.x, Math.min(W0.x + W0.w - b.w, v.x)), y: Math.max(W0.y, Math.min(W0.y + W0.h - b.h, v.y)) };
+}
+function addView(src) {
+  const S = curSheet(), L = exportLayout();
+  let v0 = { id: uid(), scale: prefs.viewScale || '1', src, x: 0, y: 0 };
+  // (a smaller scale, if the area is too big for the window at the last one used)
+  const fits = (v) => { const b = viewBox(v); return b.w <= L.win.w && b.h <= L.win.h; };
+  if (!fits(v0)) {
+    const smaller = VIEW_SCALES.map(([k]) => k).filter((k) => SCALES[k].R > viewBox(v0).R).reverse().find((k) => fits({ ...v0, scale: k }));
+    if (smaller) { v0 = { ...v0, scale: smaller }; toast(`Shown at ${SCALES[smaller].label} so it fits the sheet`); }
+  }
+  const b = viewBox(v0);
+  const v = clampView({ ...v0, x: L.win.x + L.win.w - b.w - 0.25, y: L.win.y + 0.25 }, L); // (top right of the window, to start)
+  setSheet({ views: [...(S.views || []), v] });
+  curViewId = v.id;
+}
+// On screen: each view's box on the sheet, drawn at its scale as it will print, and the area of the
+// drawing it shows outlined where it lies.
+function drawSheetViews(L, els) {
+  const S = curSheet(), v0 = doc.view;
+  const white = prefs.export.style === 'white', saved = white ? { ...COLORS } : null;
+  for (const v of S.views || []) {
+    const b = viewBox(v), r = viewRectOnSheet(v, L), on = v.id === curViewId;
+    if (white) Object.assign(COLORS, WHITE);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    ctx.fillStyle = COLORS.bg; ctx.fill(); ctx.clip();
+    ctx.translate(r.x0, r.y0); ctx.scale(L.R / b.R, L.R / b.R); ctx.translate(-v.src.x0, -v.src.y0);
+    drawElements(ctx, els, { scale: 96 / (lineFactor(b.R, prefs.export.lines) * b.R), style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx,
+      hideSpots: prefs.showSpots === false, hideSlopes: prefs.showSlopes === false, annoScale: 2 * (L.R / b.R), roofView: sheetRoofView(S), wallWeight: prefs.wallWeight, live: true });
+    ctx.restore();
+    if (white) Object.assign(COLORS, saved);
+    // its box (on screen only) and the area it shows, labelled with its scale
+    ctx.save();
+    ctx.setLineDash([6 / v0.scale, 4 / v0.scale]); ctx.lineWidth = (on ? 2 : 1.2) / v0.scale; ctx.strokeStyle = on ? COLORS.select : 'rgba(255,209,102,0.6)';
+    ctx.strokeRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    ctx.strokeRect(v.src.x0, v.src.y0, v.src.x1 - v.src.x0, v.src.y1 - v.src.y0);
+    ctx.setLineDash([]);
+    ctx.translate(v.src.x0 + 6 / v0.scale, v.src.y0 - 6 / v0.scale); ctx.scale(1 / v0.scale, 1 / v0.scale);
+    ctx.font = '600 13px -apple-system, Helvetica, sans-serif'; ctx.fillStyle = on ? COLORS.select : 'rgba(255,209,102,0.85)';
+    ctx.fillText(`View · ${SCALES[v.scale].label}`, 0, 0);
+    ctx.restore();
+  }
+  // a view's area being drawn
+  if (drag && drag.kind === 'viewPick') {
+    const a = drag.start, c = drag.cur;
+    ctx.save(); ctx.setLineDash([6 / v0.scale, 4 / v0.scale]); ctx.lineWidth = 2 / v0.scale; ctx.strokeStyle = COLORS.select;
+    ctx.strokeRect(Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.abs(c[0] - a[0]), Math.abs(c[1] - a[1]));
+    ctx.restore();
+  }
+}
 // The scale a scale bar shows: the sheet it sits on (or, on none, the sheet being set up).
 let inScaleHook = false; // (working out a sheet's layout measures the drawing, scale bars included)
 scaleHook.at = (p) => {
@@ -4935,6 +5030,10 @@ scaleHook.at = (p) => {
 };
 function sheetScaleAt(p) {
   const ss = sheetsOf();
+  // in an area a view shows: that view's scale
+  for (const x of ss) for (const v of x.views || []) {
+    if (p[0] >= v.src.x0 && p[0] <= v.src.x1 && p[1] >= v.src.y0 && p[1] <= v.src.y1) return { R: viewBox(v).R, label: SCALES[v.scale].label.toUpperCase() };
+  }
   const s = ss.find((x) => { const f = exportLayout(x).frame; return p[0] >= f.x0 && p[0] <= f.x1 && p[1] >= f.y0 && p[1] <= f.y1; }) || curSheet();
   const L = exportLayout(s);
   return { R: L.R, label: s.scale === 'fit' ? 'NOT TO SCALE' : SCALES[s.scale].label.toUpperCase() };
@@ -4948,7 +5047,7 @@ function exportLayout(s = curSheet()) {
   return pageLayout({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, c: s.c }, drawingBounds(doc.elements));
 }
 // What goes in a sheet's title block.
-const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, roofView: sheetRoofView(s), name: doc.name, title_text: s.title || (s.title2 ? '' : doc.name), title2: s.title2 || '', sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, north: doc.north });
+const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, roofView: sheetRoofView(s), name: doc.name, title_text: s.title || (s.title2 ? '' : doc.name), title2: s.title2 || '', sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, views: s.views || [], north: doc.north });
 // A new sheet like the current one, placed just to its right.
 function addSheet() {
   const s = curSheet(), L = exportLayout(s), w = sheetRect(L).w + 24; // the next sheet, 2' along
@@ -5198,6 +5297,27 @@ function renderOptionsBar() {
         button('Print', () => prepareExport('print'));
       }
       button('Done', exitExport);
+      // views: other areas of the drawing on this sheet, each at its own scale
+      const CV = curView();
+      if (viewPick) {
+        button('Cancel', () => { viewPick = null; renderOptions(); requestRender(); });
+        label(viewPick.id ? 'Draw a box around the area this view should show' : 'Draw a box around the area of the drawing to show (a detail, say), drawn full size off to the side of the plan');
+        break;
+      }
+      if (CV) {
+        label('View');
+        seg(VIEW_SCALES, () => CV.scale, (v) => {
+          prefs.viewScale = v; savePrefs(); setView(CV.id, clampView({ ...CV, scale: v }));
+          const b = viewBox({ ...CV, scale: v }), L0 = exportLayout();
+          if (b.w > L0.win.w || b.h > L0.win.h) toast('At that scale the view is bigger than the sheet: pick a smaller scale, or draw a smaller area');
+          renderOptions(); requestRender();
+        });
+        button('New area…', () => { viewPick = { id: CV.id }; renderOptions(); requestRender(); });
+        button('Remove view', () => { setSheet({ views: (curSheet().views || []).filter((v) => v.id !== CV.id) }); curViewId = null; renderOptions(); requestRender(); }, 'danger');
+        label('Drag the view\'s box to place it on the sheet; drag its outlined area to show another part');
+        break;
+      }
+      button('+ View', () => { viewPick = {}; curViewId = null; renderOptions(); requestRender(); });
       const L = exportLayout(), b = drawingBounds(doc.elements);
       const outside = b && (b.x0 < L.frame.x0 || b.y0 < L.frame.y0 || b.x1 > L.frame.x1 || b.y1 > L.frame.y1);
       label(exportReady ? (exportReady.kind === 'print' ? 'Ready: for exact scale, print at 100% (no "fit to page")' : 'Ready: tap Save, then choose where it goes')

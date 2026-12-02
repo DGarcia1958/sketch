@@ -18,8 +18,19 @@ export const SCALES = {
   '1/4': { R: 48, label: '1/4" = 1\'-0"' },
   '3/8': { R: 32, label: '3/8" = 1\'-0"' },
   '1/2': { R: 24, label: '1/2" = 1\'-0"' },
+  '3/4': { R: 16, label: '3/4" = 1\'-0"' },
+  '1': { R: 12, label: '1" = 1\'-0"' },
+  '1-1/2': { R: 8, label: '1-1/2" = 1\'-0"' },
+  '3': { R: 4, label: '3" = 1\'-0"' },
   fit: { R: null, label: 'Not to scale' },
 };
+// Scales a view on a sheet can use (a detail beside the plan, say), with short names for buttons.
+export const VIEW_SCALES = [['1/8', '⅛"'], ['1/4', '¼"'], ['1/2', '½"'], ['3/4', '¾"'], ['1', '1"'], ['1-1/2', '1½"'], ['3', '3"']];
+// A view's box on the paper (inches from the page's top-left): its area of the drawing at its scale.
+export function viewBox(v) {
+  const R = (SCALES[v.scale] || SCALES['1']).R;
+  return { x: v.x, y: v.y, w: (v.src.x1 - v.src.x0) / R, h: (v.src.y1 - v.src.y0) / R, R };
+}
 // How heavy lines print: finer pens at smaller scales (1/4" = 1'-0" is the reference), times the
 // Light / Normal / Bold choice.
 export const LINE_CHOICE = { light: 0.7, normal: 1, bold: 1.35 };
@@ -99,6 +110,17 @@ export function renderPage(elements, opts, bounds) {
     // would look on a 1/4" = 1'-0" sheet; line weights stay as on screen.
     drawElements(ctx, elements, { scale: s / (m * wf), annoScale: (dpi / 48) / m, style: opts.draw.style, joints: opts.draw.joints, overshootPx: opts.draw.overshootPx, wallWeight: opts.draw.wallWeight, hideSpots: opts.draw.hideSpots, hideSlopes: opts.draw.hideSlopes, roofView: opts.roofView || 'outline' });
     ctx.restore();
+    // views: other areas of the drawing, each at its own scale, in boxes on the sheet
+    for (const v of opts.views || []) {
+      const b = viewBox(v), sv = dpi / b.R, wv = lineFactor(b.R, opts.lines);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(b.x * dpi, b.y * dpi, b.w * dpi, b.h * dpi);
+      ctx.fillStyle = COLORS.bg; ctx.fill(); ctx.clip();
+      ctx.setTransform(sv, 0, 0, sv, b.x * dpi - v.src.x0 * sv, b.y * dpi - v.src.y0 * sv);
+      // (dimensions print the same size as on the rest of the sheet)
+      drawElements(ctx, elements, { scale: sv / (m * wv), annoScale: ((dpi / 48) / m) * (L.R / b.R), style: opts.draw.style, joints: opts.draw.joints, overshootPx: opts.draw.overshootPx, wallWeight: opts.draw.wallWeight, hideSpots: opts.draw.hideSpots, hideSlopes: opts.draw.hideSlopes, roofView: opts.roofView || 'outline' });
+      ctx.restore();
+    }
     // border and title block, in inches
     ctx.setTransform(dpi, 0, 0, dpi, 0, 0);
     drawPageDecor(ctx, L, opts);
