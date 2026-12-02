@@ -174,11 +174,11 @@ function titleBlock(ctx, L, opts, ink) {
 const PAD = 0.16;
 // Title (its own size, shrunk if needed to fit its box) with the date under it.
 function titleCell(ctx, x, y, w, h, opts) {
-  // one or two lines, as typed for the sheet
-  const lines = [opts.title_text, opts.title2].filter(Boolean).map((t) => t.toUpperCase());
-  if (!lines.length) lines.push((opts.name || 'Untitled').toUpperCase());
-  const widest = (hh) => Math.max(...lines.map((t) => measureText(t, hh).w));
-  let th = opts.titleH || 0.24;
+  // one or two lines, as typed for the sheet; the second smaller. Left-justified, and the whole
+  // stack (with the date, when shown) centred across the box.
+  const l1 = (opts.title_text || opts.title2 || opts.name || 'Untitled').toUpperCase(); // (a second line alone is the title)
+  const l2 = opts.title_text && opts.title2 ? opts.title2.toUpperCase() : '';
+  const SMALL = 0.6, GAP = 0.35, DH = 0.12, DGAP = 0.1; // (second line's size, gap between lines, the date)
   let room = w - 2 * PAD;
   // the sheet's number, large, at the right of the title box
   if (opts.sheetNo) {
@@ -186,14 +186,22 @@ function titleCell(ctx, x, y, w, h, opts) {
     text(ctx, opts.sheetNo, x + w - PAD - nw, y + (h - nh) / 2, nh, true);
     room -= nw + 0.2;
   }
-  const n = lines.length, GAP = 0.4; // (space between lines, as a share of the letter height)
-  const dateRoom = opts.noDate ? 0.12 : 0.34; // (below the title: the date, or just a margin)
-  th = Math.min(th, (th * room) / Math.max(1e-6, widest(th)), (h - 0.12 - dateRoom) / (n + GAP * (n - 1)));
-  const ty = y + 0.12;
-  lines.forEach((t, k) => text(ctx, t, x + PAD, ty + k * th * (1 + GAP), th, true));
+  const fit = (t, hh) => (t ? (hh * room) / Math.max(1e-6, measureText(t, hh).w) : Infinity);
+  const dateH = opts.noDate ? 0 : DGAP + DH;
+  // first line: its chosen size, shrunk to fit the length and (with the rest of the stack) the width
+  let th = Math.min(opts.titleH || 0.24, fit(l1, 1));
+  const stack = (t) => t + (l2 ? t * GAP + t * SMALL : 0) + dateH;
+  const avail = h - 0.2;
+  if (stack(th) > avail) th = Math.max(0.05, (avail - dateH) / (1 + (l2 ? GAP + SMALL : 0)));
+  const th2 = l2 ? Math.min(th * SMALL, fit(l2, 1)) : 0;
+  const total = th + (l2 ? th * GAP + th2 : 0) + dateH;
+  let ty = y + (h - total) / 2;
+  text(ctx, l1, x + PAD, ty, th, true);
+  ty += th;
+  if (l2) { ty += th * GAP; text(ctx, l2, x + PAD, ty, th2, true); ty += th2; }
   if (opts.noDate) return; // (the dates box has them)
   const date = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
-  text(ctx, date, x + PAD, Math.min(ty + th * (n + GAP * (n - 1)) + 0.12, y + h - 0.24), 0.12, false);
+  text(ctx, date, x + PAD, ty + DGAP, DH, false);
 }
 // The scale in words, and the graphic scale bar under it.
 function scaleCell(ctx, x, y, w, h, opts, R, ink) {
