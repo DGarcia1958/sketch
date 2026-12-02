@@ -4834,6 +4834,9 @@ function buildToolPop() {
   const done = document.createElement('button'); done.className = 'btn primary done'; done.textContent = 'Done';
   done.addEventListener('click', closeToolPop); toolPop.append(done);
   toolPop.hidden = false;
+  // it may have grown (more colors, another row): keep its bottom on screen; past that it scrolls
+  const r = toolPop.getBoundingClientRect();
+  if (r.bottom > window.innerHeight - 8) toolPop.style.top = `${Math.max(8, window.innerHeight - 8 - r.height)}px`;
 }
 // The top bar's button showing a tool's settings in brief; tapping it reopens the pop-up.
 function toolPopButton(t, box) {
