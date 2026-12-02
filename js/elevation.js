@@ -1131,8 +1131,11 @@ function depthMap(faces, depthAt, topAt, ground, n, xmin, shapes, occ) {
     }
     // a patio's face or a deck's edge, in front
     if (occ && x >= xmin && x < xmin + n * STEP) { const o = occ[Math.floor((x - xmin) / STEP)]; if (o) put(ci, o.lo, o.hi, () => o.z); }
-    // the ground hides what's below it
-    const g = gAt(x), rTop = Math.min(Hn, Math.max(0, Math.floor((g - H0) / RES)));
+    // the ground hides what's below it (at a wall's very end, the ground at its foot: so a post
+    // standing out in front, where the ground falls away, reaches down to it at both edges)
+    let g = gAt(x);
+    for (const f of faces) if (f.lowest && x >= f.x0 - RES && x <= f.x1 + RES) g = Math.min(g, gAt(Math.max(Math.min(f.x0 + STEP * 0.6, (f.x0 + f.x1) / 2), Math.min(Math.max(f.x1 - STEP * 0.6, (f.x0 + f.x1) / 2), x))));
+    const rTop = Math.min(Hn, Math.max(0, Math.floor((g - H0) / RES)));
     for (let rr = 0; rr < rTop; rr++) zb[rr * W + ci] = Infinity;
   }
   // the depth at (x, h)
@@ -1199,7 +1202,7 @@ function depthLines(faces, depthAt, topAt, ground, n, xmin, shapes, dm, sameSurf
       // (not where another wall carries straight on)
       const cont = faces.some((g) => g !== f && (Math.abs(g.x0 - xe) < 0.75 || Math.abs(g.x1 - xe) < 0.75) && sameSurface({ f }, { f: g }, xe));
       if (cont) continue;
-      const t = depthAt(f, xe), g = gAt(xe);
+      const t = depthAt(f, xe), g = gAt(xe === f.x0 ? Math.min((f.x0 + f.x1) / 2, xe + STEP * 0.6) : Math.max((f.x0 + f.x1) / 2, xe - STEP * 0.6)); // (the ground at its own foot)
       edge([[xe, f.lowest && g < f.bot ? g : f.bot, t], [xe, topAt(f, xe), t]]);
     }
   }
