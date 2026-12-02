@@ -13,7 +13,7 @@ import { computeRoom } from './fill.js';
 import { roofGeometry, edgeKind, roofPlanLines } from './roof.js';
 import { defaultLowEdge, patioLowZ, patioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
 import { WINDOW_STYLES, DOOR_STYLES, mullionAlong } from './estyles.js';
-import { elevationPlacements, COMPASS8, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
+import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
 import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor } from './export.js';
 import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
@@ -4083,13 +4083,23 @@ function elevationsFrom(wp) {
     if (!H || H <= 0) { renderOptions(); requestRender(); return; }
     prefs.elevH = H; savePrefs();
   }
-  const made = elevationPlacements(doc.elements, best.w, wp, H, idealCenter).map((pl) => ({ id: uid(), type: 'elev', ...pl, H, hidden: [] }));
-  if (!made.length) { toast('No walls to project'); renderOptions(); return; }
+  // only the sides that don't have one yet: a live elevation looking that way, or a detached one
+  // (its title note, "SOUTH ELEVATION" say, still on the drawing)
+  const all = elevationPlacements(doc.elements, best.w, wp, H, idealCenter);
+  if (!all.length) { toast('No walls to project'); renderOptions(); return; }
+  const north = northOf(doc);
+  const lives = doc.elements.filter((x) => x.type === 'elev' && (!x.planId || x.planId === doc.id));
+  const titles = new Set(doc.elements.filter((x) => x.type === 'text' && !x.elevOf && / ELEVATION$/.test(x.text || '')).map((x) => x.text.trim().toUpperCase()));
+  const has = (pl) => lives.some((x) => x.d[0] * pl.d[0] + x.d[1] * pl.d[1] > 0.999) || titles.has(`${compass(pl.d, north)} ELEVATION`);
+  const made = all.filter((pl) => !has(pl)).map((pl) => ({ id: uid(), type: 'elev', ...pl, H, hidden: [] }));
+  if (!made.length) { toast('Every side already has an elevation (live or detached). Delete one to make it afresh.', 5000); renderOptions(); return; }
   commit([...doc.elements, ...made]);
   selection.clear();
   renderOptions();
   fitView();
-  toast('Four live elevations added around the plan. They follow the plan as it changes; anything you draw on one moves with it.', 5000);
+  const names = made.map((m) => compass(m.d, north).toLowerCase());
+  toast(made.length === all.length ? 'Four live elevations added around the plan. They follow the plan as it changes; anything you draw on one moves with it.'
+    : `Added the ${names.join(', ')} elevation${made.length > 1 ? 's' : ''} (the other sides already have one).`, 5000);
 }
 
 // Rotating: notes turned past a quarter turn flip to read the right way up (unless that's switched off).
