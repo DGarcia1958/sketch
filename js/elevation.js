@@ -276,8 +276,25 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     }
     return z;
   };
-  const roofTopAt = (w, p, pad = 0) => {
-    const pt = parapetTopAt(roofs, p, w.thick + 2 + pad);
+  // A parapet's top, for a wall running along under it: (u: the wall's direction there) only a
+  // parapet running the same way, and only along its length (a wall crossing under a parapet's line,
+  // or carrying on past its end, isn't the wall it stands on)
+  const parapetTopAlong = (w, p, u, reach) => {
+    let top = null;
+    const Lu = Math.hypot(u[0], u[1]) || 1;
+    for (const rf of roofs) for (const q of roofGeometry(rf).parapets) {
+      const v = [q.B[0] - q.A[0], q.B[1] - q.A[1]], L = Math.hypot(v[0], v[1]) || 1;
+      if (Math.abs(u[0] * v[1] - u[1] * v[0]) / (Lu * L) > 0.15) continue;
+      const t = ((p[0] - q.A[0]) * v[0] + (p[1] - q.A[1]) * v[1]) / (L * L);
+      const along = Math.max(1, w.thick / 2) / L;
+      if (t < -along || t > 1 + along) continue;
+      if (Math.abs((p[0] - q.A[0]) * v[1] - (p[1] - q.A[1]) * v[0]) / L > reach) continue;
+      if (top == null || q.top > top) top = q.top;
+    }
+    return top;
+  };
+  const roofTopAt = (w, p, pad = 0, u = null) => {
+    const pt = u ? parapetTopAlong(w, p, u, w.thick + 2 + pad) : parapetTopAt(roofs, p, w.thick + 2 + pad);
     if (pt != null) return pt;
     if (!underRoof(roofs, p, w.thick + 1 + pad)) return null;
     return ceilingAt(p, w.thick + 1 + pad) ?? roofZ(roofs, p, true);
@@ -304,7 +321,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     if (!roofs.length || f.w.h > 0 || f.w.partial) return f.top;
     const st = shortTop(f.w);
     if (st !== undefined) return st ?? f.top;
-    const z = roofTopAt(f.w, planAt(f, x));
+    const z = roofTopAt(f.w, planAt(f, x), 0, f.side ? f.dir : [-f.dir[1], f.dir[0]]); // (an end face runs across its wall)
     return z == null ? f.top : z;
   };
   // The ground: a section cut just in front of the nearest wall at each sample (flat at 0 without spots)
@@ -1192,16 +1209,21 @@ function depthLines(faces, depthAt, topAt, ground, n, xmin, shapes, dm, sameSurf
     const a = dm.at(q[0] + nx * 2, q[1] + ny * 2), b = dm.at(q[0] - nx * 2, q[1] - ny * 2);
     return !(Math.abs(a - q[2]) < 2 && Math.abs(b - q[2]) < 2);
   };
+  // (a roof's edge lying in a wall that rises past it — a parapet lower than the wall given its own
+  // height — is inside that wall: not drawn)
+  const inWall = (q) => faces.some((f) => q[0] >= f.x0 && q[0] <= f.x1 && Math.abs(depthAt(f, q[0]) - q[2]) <= f.w.thick + 2 && topAt(f, q[0]) > q[1] + 0.5 && f.bot < q[1]);
+  const notInWall = (q) => !inWall(q);
+  const both = (q, dx, dy) => notInWall(q) && outline(q, dx, dy);
   // roof edges
   for (const sh of shapes) {
     const P = sh.P;
     for (let i = 0; i < P.length; i++) {
       // a parapet's foot and ends: only where nothing carries on below or beside it (over a porch)
-      if (sh.kind === 'parapet' && sh.skip && sh.skip.has(i)) { const A = P[i], B = P[(i + 1) % P.length]; if (Math.hypot(B[0] - A[0], B[1] - A[1]) >= 0.5) edge([A, B], 'medium', outline); continue; }
+      if (sh.kind === 'parapet' && sh.skip && sh.skip.has(i)) { const A = P[i], B = P[(i + 1) % P.length]; if (Math.hypot(B[0] - A[0], B[1] - A[1]) >= 0.5) edge([A, B], 'medium', both); continue; }
       if (sh.skip && sh.skip.has(i)) continue;
       const A = P[i], B = P[(i + 1) % P.length];
       if (Math.hypot(B[0] - A[0], B[1] - A[1]) < 0.5) continue; // seen end on
-      edge([A, B]);
+      edge([A, B], 'medium', notInWall);
     }
   }
 }
