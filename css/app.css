@@ -201,7 +201,8 @@ input[type=number] {
 #levels-panel .floor-row .btn.on { background: var(--accent, #ffd166); color: #0b2a52; }
 #levels-panel .floor-row .grow { flex: 1; justify-content: flex-start; }
 #move-panel .dist { display: flex; gap: 8px; align-items: center; margin: 6px 0 12px; }
-#move-panel .dist input { flex: 1; width: auto; font-size: 18px; text-align: center; }
+#move-panel .dist input { flex: 1 1 0; width: 0; min-width: 0; font-size: 18px; text-align: center; }
+#move-panel .dist .btn { flex: none; } /* (the box shrinks to fit: both ½" buttons always show) */
 #move-panel .pad { display: grid; grid-template-columns: repeat(3, 56px); gap: 6px; justify-content: center; margin-bottom: 8px; }
 #move-panel .pad .btn { min-height: 48px; font-size: 20px; justify-content: center; }
 #move-panel .pad .btn span { display: inline-block; }
