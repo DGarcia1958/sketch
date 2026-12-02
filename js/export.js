@@ -179,9 +179,9 @@ function titleCell(ctx, x, y, w, h, opts) {
 function scaleCell(ctx, x, y, w, h, opts, R, ink) {
   const label = opts.scale === 'fit' ? 'SCALE: NOT TO SCALE (USE BAR)' : `SCALE: ${SCALES[opts.scale].label}`;
   const room = w - 2 * PAD;
-  const lh = Math.min(0.12, (0.12 * room) / Math.max(1e-6, measureText(label, 0.12).w));
-  text(ctx, label, x + PAD, y + 0.14, lh, false);
-  scaleBar(ctx, x + PAD, y + 0.44, Math.min(3, room - 0.2), R, ink);
+  const lh = Math.min(0.09, (0.09 * room) / Math.max(1e-6, measureText(label, 0.09).w));
+  text(ctx, label, x + PAD, y + 0.16, lh, false);
+  scaleBar(ctx, x + PAD, y + 0.44, Math.min(1.5, room - 0.2), R, ink);
 }
 // North arrow, turned to opts.north degrees (clockwise from straight up the page); the N stays upright.
 function northArrow(ctx, nx, ny, r, opts) {
@@ -203,7 +203,7 @@ function scaleBar(ctx, x, y, maxLen, R, ink) {
   const nice = [1, 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 80, 100, 200, 400, 500, 1000];
   let total = nice[0];
   for (const n of nice) if (n / ftPerIn <= maxLen) total = n;
-  const len = total / ftPerIn, h = 0.08, parts = 4;
+  const len = total / ftPerIn, h = 0.06, parts = 4;
   ctx.lineWidth = 0.01;
   for (let i = 0; i < parts; i++) {
     const a = x + (len * i) / parts;
@@ -212,9 +212,9 @@ function scaleBar(ctx, x, y, maxLen, R, ink) {
     ctx.stroke();
   }
   const fmt = (v) => `${+v.toFixed(1)}'`;
-  text(ctx, '0', x, y + h + 0.07, 0.09, false, 'center');
-  text(ctx, fmt(total / 2), x + len / 2, y + h + 0.07, 0.09, false, 'center');
-  text(ctx, fmt(total), x + len, y + h + 0.07, 0.09, false, 'center');
+  text(ctx, '0', x, y + h + 0.06, 0.07, false, 'center');
+  text(ctx, fmt(total / 2), x + len / 2, y + h + 0.06, 0.07, false, 'center');
+  text(ctx, fmt(total), x + len, y + h + 0.06, 0.07, false, 'center');
   ctx.strokeStyle = ink;
 }
 

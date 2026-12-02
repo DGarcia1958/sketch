@@ -230,8 +230,9 @@ const NICE_FT = [1, 2, 4, 5, 8, 10, 16, 20, 25, 32, 40, 50, 64, 80, 100, 160, 20
 // paper (in round feet). bx: where the bar starts; ty: the top of the writing.
 export function scaleBarGeom(el) {
   const sc = (scaleHook.at && scaleHook.at(el.p)) || { R: 48, label: '1/4" = 1\'-0"' };
-  const R = sc.R, ft = NICE_FT.find((f) => (f * 12) / R >= 1.4) || NICE_FT[NICE_FT.length - 1];
-  const L = ft * 12, bh = 0.06 * R, th = 0.1 * R, nh = 0.075 * R, label = `SCALE: ${sc.label}`;
+  // (kept small on the sheet: a bar of about an inch, with 1/16"-ish lettering)
+  const R = sc.R, ft = NICE_FT.find((f) => (f * 12) / R >= 0.9) || NICE_FT[NICE_FT.length - 1];
+  const L = ft * 12, bh = 0.045 * R, th = 0.07 * R, nh = 0.055 * R, label = `SCALE: ${sc.label}`;
   const bx = measureText(label, th).w + 0.12 * R, ty = bh / 2 - th / 2;
   return { R, ft, L, bh, th, nh, label, bx, ty, w: bx + L, y0: Math.min(0, ty), y1: bh + nh * 1.6 };
 }
