@@ -4749,6 +4749,19 @@ TOOL_POPS.export = {
     section('Lines').seg([['light', 'Light'], ['normal', 'Normal'], ['bold', 'Bold']], () => E.lines || 'normal', set('lines'));
     const show = section('Show');
     for (const [k, text] of [['grid', 'Grid'], ['title', 'Title block']]) { const b = show.button(text, () => set(k)(!E[k])); if (E[k]) b.classList.add('on'); }
+    if (E.title) {
+      // issue date, then up to four revision dates, as typed (in the box above the sheet number)
+      const ds = [...(S.dates || [])];
+      const sec = section(`Issue & revision dates (sheet ${S.number || ''})`);
+      for (let k = 0; k < 5; k++) {
+        if (k > ds.length) break; // (one empty box at a time)
+        sec.field(k === 0 ? 'Issued, e.g. 12/2/26' : `Revision ${k}`, ds[k], (v) => {
+          const next = [...ds]; next[k] = v;
+          while (next.length && !next[next.length - 1]) next.pop();
+          setSheet({ dates: next }); renderOptions(); requestRender();
+        });
+      }
+    }
     if (E.title) section('Title size').seg([['0.18', 'A'], ['0.24', 'A+'], ['0.32', 'A++'], ['0.42', 'A+++']], () => String(E.titleH || 0.24), (v) => set('titleH')(+v));
     {
       // north: turns in 15° steps, or to an exact angle; saved with the drawing
@@ -4929,7 +4942,7 @@ function exportLayout(s = curSheet()) {
   return pageLayout({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, c: s.c }, drawingBounds(doc.elements));
 }
 // What goes in a sheet's title block.
-const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, roofView: sheetRoofView(s), name: doc.name, title_text: s.title || doc.name, sheetNo: s.number, north: doc.north });
+const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, roofView: sheetRoofView(s), name: doc.name, title_text: s.title || doc.name, sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, north: doc.north });
 // A new sheet like the current one, placed just to its right.
 function addSheet() {
   const s = curSheet(), L = exportLayout(s), w = sheetRect(L).w + 24; // the next sheet, 2' along
@@ -5107,7 +5120,13 @@ function makeOptionHelpers(box) {
     });
   };
 
-  return { label, seg, button, swatches, thicknessSeg };
+  // a short text box: onSet(text) when it's changed and left
+  const field = (placeholder, value, onSet) => {
+    const i = document.createElement('input'); i.type = 'text'; i.className = 'field'; i.placeholder = placeholder; i.value = value || '';
+    i.addEventListener('change', () => onSet(i.value.trim()));
+    box.append(i); return i;
+  };
+  return { label, seg, button, swatches, thicknessSeg, field };
 }
 function renderOptionsBar() {
   const box = $('#options');

@@ -137,16 +137,19 @@ function titleBlock(ctx, L, opts, ink) {
   const sepTop = vertical ? L.pos === 'right' : L.pos === 'bottom'; // the edge that faces the drawing
   // on the side, the sheet number gets its own square box at the bottom corner, reading upright
   const nb = vertical && opts.sheetNo ? dep : 0;
+  // and above it a box of the issue date and revision dates, also upright
+  const dates = vertical && opts.dates ? opts.dates.slice(0, 5) : null;
+  const DL = 0.17, db = dates ? 0.18 + (dates.length - 1) * DL + 0.08 : 0; // (lines of 0.08", 0.09" margins)
   ctx.save();
   if (vertical) { ctx.translate(T.x, T.y + T.h); ctx.rotate(-Math.PI / 2); } else ctx.translate(T.x, T.y);
   ctx.lineWidth = 0.02;
   ctx.beginPath(); const ys = sepTop ? 0 : dep; ctx.moveTo(0, ys); ctx.lineTo(len, ys); ctx.stroke();
   // side by side: title, sheet number + date | scale + bar (north is shown on the plan itself)
-  const c1 = nb + (len - nb) * 0.5;
+  const c0 = nb + db, c1 = c0 + (len - c0) * 0.5;
   ctx.lineWidth = 0.012;
   ctx.beginPath(); ctx.moveTo(c1, 0); ctx.lineTo(c1, dep); ctx.stroke();
-  if (nb) { ctx.beginPath(); ctx.moveTo(nb, 0); ctx.lineTo(nb, dep); ctx.stroke(); }
-  titleCell(ctx, nb, 0, c1 - nb, dep, nb ? { ...opts, sheetNo: null } : opts);
+  for (const at of [nb, c0]) if (at) { ctx.beginPath(); ctx.moveTo(at, 0); ctx.lineTo(at, dep); ctx.stroke(); }
+  titleCell(ctx, c0, 0, c1 - c0, dep, { ...opts, ...(nb ? { sheetNo: null } : {}), ...(dates ? { noDate: true } : {}) });
   scaleCell(ctx, c1, 0, len - c1, dep, opts, L.R, ink);
   ctx.restore();
   if (nb) {
@@ -154,6 +157,17 @@ function titleBlock(ctx, L, opts, ink) {
     let nh = 0.4;
     nh = Math.min(nh, (nh * room) / Math.max(1e-6, measureText(opts.sheetNo, nh).w));
     text(ctx, opts.sheetNo, T.x + T.w / 2, T.y + T.h - nb / 2 - nh / 2, nh, true, 'center');
+  }
+  if (dates) {
+    const x0 = T.x + PAD, x1 = T.x + T.w - PAD, top = T.y + T.h - nb - db + 0.09;
+    dates.forEach((d, k) => {
+      if (!d) return;
+      const lab = k === 0 ? 'ISSUED' : `REV ${k}`, lh = 0.06, y = top + k * DL;
+      const lw = text(ctx, lab, x0, y + 0.015, lh, false);
+      const room = x1 - x0 - lw - 0.06, dt = d.toUpperCase();
+      const h = Math.min(0.08, (0.08 * room) / Math.max(1e-6, measureText(dt, 0.08).w));
+      text(ctx, dt, x1, y + (0.08 - h), h, false, 'right');
+    });
   }
 }
 
@@ -172,6 +186,7 @@ function titleCell(ctx, x, y, w, h, opts) {
     th = Math.min(th, (th * (room - nw - 0.2)) / Math.max(1e-6, measureText(title, th).w));
   }
   text(ctx, title, x + PAD, ty, th, true);
+  if (opts.noDate) { text(ctx, title, x + PAD, ty, th, true); return; } // (the dates box has them)
   const date = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
   text(ctx, date, x + PAD, Math.min(ty + th + 0.12, y + h - 0.24), 0.12, false);
 }

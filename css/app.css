@@ -216,6 +216,7 @@ input[type=number] {
 #tool-pop { max-width: 380px; }
 #tool-pop .pop-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 5px; color: var(--ink); font-size: 14px; }
 #tool-pop .pop-row .swatches { flex-wrap: wrap; }
+#tool-pop .pop-row input.field { flex: 1 1 100%; min-height: 36px; padding: 4px 10px; font: inherit; font-size: 16px; color: var(--ink); background: rgba(255,255,255,0.06); border: 1px solid var(--line); border-radius: 8px; }
 .pop-summary .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 7px; vertical-align: -1px; border: 1px solid rgba(255,255,255,0.5); }
 #tool-pop .btn.done { width: 100%; margin-top: 12px; justify-content: center; text-align: center; }
 #furn-panel { width: 560px; max-height: 70vh; overflow-y: auto; top: 120px; left: 90px; right: auto; }
