@@ -575,12 +575,49 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
   // Wall material: lines across the walls, stopping at openings and their trim
   const bottomAt = (x) => { const sg = stack[sampleAt(x)]; return sg && sg.length ? sg[0].lo : 0; };
   if (look.walls === 'stucco') {
-    // stucco: each stretch of wall as an area (its outline, less the doors and windows), stippled when drawn
-    for (const t of stretches) {
-      const xs = []; for (let x = t.x0; x < t.x1; x += 6) xs.push(x); xs.push(t.x1);
-      const pts = [...xs.map((x) => [x, top(x)]), ...xs.slice().reverse().map((x) => [x, bottomAt(x)])];
-      const hs = holes.filter((o) => o.x1 > t.x0 && o.x0 < t.x1).map((o) => [[o.x0, o.h0], [o.x1, o.h0], [o.x1, o.h1], [o.x0, o.h1]]);
-      out.push({ k: 'stucco', key: `MS:${t.id}`, pts, holes: hs });
+    // stucco: exactly the wall surface that shows (not what's in front of it: a column, a deck's
+    // edge, a roof's band), traced column by column from the hidden-line work, its doors and windows
+    // left out. Each run of wall that carries on smoothly from column to column is one area.
+    const vis = (i, x) => {
+      const out2 = [];
+      for (const g of stack[i] || []) {
+        const t = depthAt(g.f, x);
+        // (where a roof or its band stands in front, the wall doesn't show)
+        let a = null;
+        for (let h = g.lo; h <= g.hi + 1e-6; h += 1) {
+          const hh = Math.min(h, g.hi), ok = !dm || dm.at(x, hh - 0.01) <= t + 1.5;
+          if (ok && a == null) a = hh;
+          if ((!ok || hh >= g.hi) && a != null) { const b = ok ? hh : hh - 1; if (b - a > 0.5) out2.push([a, b]); a = null; }
+        }
+      }
+      out2.sort((p, q) => p[0] - q[0]);
+      const m = [];
+      for (const iv of out2) { const l = m[m.length - 1]; if (l && iv[0] <= l[1] + 0.75) l[1] = Math.max(l[1], iv[1]); else m.push([...iv]); }
+      return m;
+    };
+    const done = [];
+    let active = [];
+    for (let i = 0; i < n; i++) {
+      const x = xmin + (i + 0.5) * STEP, next = [];
+      for (const [a, b] of vis(i, x)) {
+        const ch = active.find((c) => !c.taken && c.a < b - 0.5 && c.b > a + 0.5 && Math.abs(c.a - a) < 4 && Math.abs(c.b - b) < 4);
+        if (ch) { ch.taken = true; ch.top.push([x, b]); ch.bot.push([x, a]); ch.a = a; ch.b = b; next.push(ch); }
+        else next.push({ top: [[x - STEP / 2, b], [x, b]], bot: [[x - STEP / 2, a], [x, a]], a, b, taken: true });
+      }
+      for (const c of active) if (!c.taken) done.push(c);
+      for (const c of next) { c.taken = false; }
+      active = next;
+    }
+    done.push(...active);
+    let k = 0;
+    for (const c of done) {
+      const lt = c.top[c.top.length - 1], lb = c.bot[c.bot.length - 1];
+      c.top.push([lt[0] + STEP / 2, lt[1]]); c.bot.push([lb[0] + STEP / 2, lb[1]]);
+      if (c.top.length < 3) continue;
+      const T = simplifyIdx(c.top, 0.25).map((q) => c.top[q]), B = simplifyIdx(c.bot, 0.25).map((q) => c.bot[q]);
+      const pts = [...T, ...B.reverse()];
+      const hs = holes.filter((o) => inPoly([(o.x0 + o.x1) / 2, (o.h0 + o.h1) / 2], pts)).map((o) => [[o.x0, o.h0], [o.x1, o.h0], [o.x1, o.h1], [o.x0, o.h1]]);
+      out.push({ k: 'stucco', key: `MS:${k++}`, pts, holes: hs });
     }
   } else if (look.walls !== 'none') wallMaterial(look.walls, stretches, top, holes, (p, w, k, e = {}) => line(p, w, k, { ...e, cls: 'mat' }), bottomAt);
   weighing = false;
