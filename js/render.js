@@ -577,9 +577,10 @@ export function drawElements(ctx, elements, opts) {
     const dim = opts.dimmed?.has(f.id);
     if (f.color || (f.texture && f.texture !== 'none')) {
       // a shaded or textured floor hides the grid beneath it (furniture inside included)
-      ctx.save(); ctx.beginPath(); ctx.moveTo(f.pts[0][0], f.pts[0][1]);
-      for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i][0], f.pts[i][1]);
-      ctx.closePath(); ctx.fillStyle = COLORS.bg; ctx.fill(); ctx.restore();
+      // (not in its holes: a window's glass in a wall's stucco shows the grid, as on a live elevation)
+      ctx.save(); ctx.beginPath();
+      for (const ring of [f.pts, ...(f.holes || [])]) { ctx.moveTo(ring[0][0], ring[0][1]); for (let i = 1; i < ring.length; i++) ctx.lineTo(ring[i][0], ring[i][1]); ctx.closePath(); }
+      ctx.fillStyle = COLORS.bg; ctx.fill('evenodd'); ctx.restore();
       ctx.beginPath();
       for (const ring of [f.pts, ...(f.holes || [])]) { ctx.moveTo(ring[0][0], ring[0][1]); for (let i = 1; i < ring.length; i++) ctx.lineTo(ring[i][0], ring[i][1]); ctx.closePath(); }
     }

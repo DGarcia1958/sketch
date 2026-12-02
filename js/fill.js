@@ -20,6 +20,15 @@ export function computeRoom(elements, seed, near = null) {
       if (pts) return pts;
     }
   }
+  // a new fill: first just the neighbourhood of the tap (finer, so the edges and holes sit true on
+  // their lines even on a big drawing), then the whole drawing
+  if (!near) {
+    const M = 600, win = { x0: seed[0] - M, y0: seed[1] - M, x1: seed[0] + M, y1: seed[1] + M };
+    for (const tol of [0, 6, 12, 24]) {
+      const pts = attemptRoom(elements, seed, tol, win);
+      if (pts) return pts;
+    }
+  }
   for (const tol of [0, 6, 12, 24]) {
     const pts = attemptRoom(elements, seed, tol);
     if (pts) return pts;
@@ -132,6 +141,10 @@ function attemptRoom(elements, seed, tol, win = null) {
     }
   }
   g.strokeStyle = '#000';
+  // walls alone, before the lines: the fill tucks halfway under a wall, but only just under a line
+  const wdata = g.getImageData(0, 0, W, H).data;
+  const wallOnly = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) wallOnly[i] = wdata[i * 4] < 128 ? 1 : 0;
   for (const l of lines) {
     g.lineCap = 'round';
     g.lineWidth = Math.max(1.5 * res, 1) + tol;
@@ -187,11 +200,13 @@ function attemptRoom(elements, seed, tol, win = null) {
   }
   bx0 = Math.max(1, bx0 - grow_px - 1); by0 = Math.max(1, by0 - grow_px - 1);
   bx1 = Math.min(W - 2, bx1 + grow_px + 1); by1 = Math.min(H - 2, by1 + grow_px + 1);
+  const lineGrow = 1 + Math.round(tol / 2 / res); // to a line's centre (plus any bridging)
   for (let k = 0; k < grow_px; k++) {
     const next = mask.slice();
+    const pastLines = k >= lineGrow;
     for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
       const i = y * W + x;
-      if (!mask[i] && (mask[i - 1] || mask[i + 1] || mask[i - W] || mask[i + W] || mask[i - W - 1] || mask[i - W + 1] || mask[i + W - 1] || mask[i + W + 1])) next[i] = 1; // (all eight neighbours: square corners stay square)
+      if (!mask[i] && wall[i] && (!pastLines || wallOnly[i]) && (mask[i - 1] || mask[i + 1] || mask[i - W] || mask[i + W] || mask[i - W - 1] || mask[i - W + 1] || mask[i + W - 1] || mask[i + W + 1])) next[i] = 1; // (all eight neighbours: square corners stay square)
     }
     mask = next;
   }
@@ -206,7 +221,7 @@ function attemptRoom(elements, seed, tol, win = null) {
   if (!contour || contour.length < 3) return null;
   const pts = toWorld(contour);
   if (!pts) return null;
-  return { pts, holes: findHoles(room, W, H).map(toWorld).filter(Boolean) };
+  return { pts, holes: findHoles(mask, W, H).map(toWorld).filter(Boolean) }; // (holes from the grown fill too: they tuck under their lines)
 }
 
 // Closed shapes sitting inside the room (an oval, a table, a free-standing
