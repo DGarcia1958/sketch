@@ -742,10 +742,10 @@ export function drawElements(ctx, elements, opts) {
 //   t12    12"×12" tile, grid
 //   t24    24"×24" tile, grid
 // (t2x12 running bond and t18 grid are still drawn for fills made with them earlier)
-export const TEXTURES = { plank: 'Wood 4"', plank6: 'Wood 6"', concrete: 'Concrete', t12: 'Tile 12×12', t24: 'Tile 24×24' };
+export const TEXTURES = { plank: 'Wood 4"', plank6: 'Wood 6"', concrete: 'Concrete', stucco: 'Stucco', t12: 'Tile 12×12', t24: 'Tile 24×24' };
 const SQUARE_TILES = { t12: 12, t18: 18, t24: 24 };
 // Floor patterns: the repeat (along the boards / rows, and across them), in inches.
-const TEX_REPEAT = { plank: [4, 4], plank6: [6, 6], concrete: [24, 24], t2x12: [12, 2], t12: [12, 12], t18: [18, 18], t24: [24, 24] };
+const TEX_REPEAT = { plank: [4, 4], plank6: [6, 6], concrete: [24, 24], stucco: [24, 24], t2x12: [12, 2], t12: [12, 12], t18: [18, 18], t24: [24, 24] };
 // Where a centred floor's pattern starts: a whole tile (or board) sits in the middle of the
 // room, with equal cuts on opposite sides; worked out afresh as the room or direction changes.
 export function centredOrigin(f) {
@@ -798,6 +798,16 @@ function drawTexture(ctx, f, s, ink) {
       for (let k = 0; k < 7; k++) { const x = i * C + rnd(im, jm, k) * C, y = j * C + rnd(jm, im, k + 50) * C, r = dot * (0.7 + rnd(im, jm, k + 90) * 0.6); ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
     }
     ctx.fill(); ctx.beginPath();
+  } else if (f.texture === 'stucco') {
+    // stucco: a fine, dense, random stipple (the same in every 2' square, from its place; a 12' repeat)
+    const C = 24, rnd = (a, b, k) => { const x = Math.sin(a * 91.7 + b * 263.3 + k * 37.1) * 43758.5453; return x - Math.floor(x); };
+    ctx.stroke(); ctx.globalAlpha = 0.45; ctx.fillStyle = ink; ctx.beginPath();
+    const dot = Math.max(0.15, 0.45 / s);
+    for (let i = Math.floor(u0 / C); i * C <= u1; i++) for (let j = Math.floor(v0 / C); j * C <= v1; j++) {
+      const im = ((i % 6) + 6) % 6, jm = ((j % 6) + 6) % 6;
+      for (let k = 0; k < 45; k++) { const x = i * C + rnd(im, jm, k) * C, y = j * C + rnd(jm + 7, im, k + 50) * C, r = dot * (0.6 + rnd(im, jm, k + 90) * 0.8); ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
+    }
+    ctx.fill(); ctx.beginPath();
   } else if (SQUARE_TILES[f.texture]) {
     const T = SQUARE_TILES[f.texture];
     for (let v = Math.floor(v0 / T) * T; v <= v1; v += T) seg(u0, v, u1, v);
@@ -821,7 +831,7 @@ function sameLayout(f, g) {
   const dx = B[0] - A[0], dy = B[1] - A[1], u = dx * Math.cos(a) + dy * Math.sin(a), v = -dx * Math.sin(a) + dy * Math.cos(a);
   const [pu, pv] = TEX_REPEAT[f.texture] || [12, 12];
   const whole = (x, p) => { const r = ((x % p) + p) % p; return r < 0.05 || p - r < 0.05; };
-  return f.texture === 'concrete' || (whole(v, pv) && (f.texture === 'plank' || f.texture === 'plank6' || whole(u, pu)));
+  return f.texture === 'concrete' || f.texture === 'stucco' || (whole(v, pv) && (f.texture === 'plank' || f.texture === 'plank6' || whole(u, pu)));
 }
 const sameFloor = (f, g) => f.texture === g.texture && (f.color || '') === (g.color || '')
   && ((((f.texAngle || 0) - (g.texAngle || 0)) % 180) + 180) % 180 === 0 && sameLayout(f, g);
