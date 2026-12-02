@@ -13,7 +13,7 @@ import { roofZ, underRoof, roofSolids, parapetTopAt, roofGeometry } from './roof
 import { patioZ, patioAt } from './patio.js';
 
 const DOOR_HEAD = 80, WIN_SILL = 36, WIN_HEAD = 84;
-const GAP = 240;      // between the plan (as far as it reaches) and the top of each elevation
+const GAP = 48;       // between the plan (as far as it reaches) and the top of each elevation: just clear of it
 const STEP = 0.5;     // how finely each view is sampled to find what's in front
 const RUN_ON = 24;    // the ground line runs on past the building at each end
 const FRAME = 2;      // window frame, outer line to the light inner line
@@ -79,7 +79,9 @@ export function elevationPlacements(elements, wall, p, H, centerOf = wallCenter)
     if (e.type === 'roof' && e.pts && e.pts.length >= 3) for (const q of roofGeometry(e).eave) reach.push([q, 0]);
     if (e.type === 'patio' && e.pts) for (const q of e.pts) reach.push([q, 0]);
     if (e.type === 'dim') for (const q of (e.pts || [e.a, e.b]).filter(Boolean)) reach.push([q, Math.abs(e.off || 0) + 24]);
-    if (e.type === 'spot' && e.p) reach.push([e.p, 24]);
+    if (e.type === 'spot' && e.p) reach.push([e.p, 48]); // (and its note beside it)
+    if (e.type === 'text' && e.p && !e.elevOf) { const L = measureText(e.text || ' ', e.h || 9).w, a = e.angle || 0; reach.push([e.p, e.h || 9], [[e.p[0] + Math.cos(a) * L, e.p[1] + Math.sin(a) * L], e.h || 9]); }
+    if (e.type === 'furn' && e.p && !e.elevOf) reach.push([e.p, Math.max(e.w || 0, e.d || 0) / 2]);
   }
   return elevationDirections(wall, p, centerOf).map((d) => {
     let zmax = -Infinity;
@@ -546,8 +548,11 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
   weighing = false;
 
   // Notes: title under the ground line, level marks at the left end
+  // (the title: centred, clear below the ground line's lowest point, and its shading)
   const title = `${compass(d, northDeg)} ELEVATION`, th = 12;
-  out.push({ k: 'text', key: 'T:title', x: (xmin + xmax) / 2 - measureText(title, th).w / 2, hTop: -18, text: title, h: th, bold: true });
+  let gLow = 0;
+  for (const it of out) if (it.k === 'line' && it.key === 'G') for (const q of it.pts) gLow = Math.min(gLow, q[1]);
+  out.push({ k: 'text', key: 'T:title', x: (xmin + xmax) / 2 - measureText(title, th).w / 2, hTop: gLow - 20, text: title, h: th, bold: true });
   const xL = xmin - RUN_ON - 12, mh = 5;
   const marks = floors.length > 1 || floors[0].level
     ? [...floors.map((f, i) => [f.level || 0, `FIN. FLR. ${(f.name || '').toUpperCase()} ${fmt(f.level || 0)}`.replace(/\s+/g, ' '), `LV${i}`]),

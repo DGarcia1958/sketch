@@ -1132,7 +1132,7 @@ function drawEarth(ctx, pts, down, s, lineW) {
   const a0 = ctx.globalAlpha;
   for (let i = 0; i < N; i++) {
     const o = top + step * (i + 0.5);
-    ctx.globalAlpha = a0 * 0.7 * (1 - i / N);
+    ctx.globalAlpha = a0 * 0.95 * Math.pow(1 - i / N, 0.8);
     ctx.beginPath();
     pts.forEach((p, k) => { const q = [p[0] + down[0] * o, p[1] + down[1] * o]; if (k) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); });
     ctx.stroke();
