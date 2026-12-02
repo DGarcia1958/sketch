@@ -344,7 +344,7 @@ function render() {
     if (r.type !== 'planref') continue;
     const pe = planRefEls();
     if (!pe.length) continue;
-    ctx.save(); ctx.transform(...planRefMatrix(r)); ctx.globalAlpha = selection.has(r.id) ? 1 : 0.75;
+    ctx.save(); ctx.transform(...planRefMatrix(r)); ctx.globalAlpha = selection.has(r.id) ? 1 : 0.42; // (faint in the background; full strength while picked)
     drawElements(ctx, pe, { scale: v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, wallWeight: prefs.wallWeight, live: true, roofView: 'outline' });
     ctx.restore();
   }
