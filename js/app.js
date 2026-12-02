@@ -4146,7 +4146,8 @@ function elevationsFrom(wp) {
   if (!all.length) { toast('No walls to project'); renderOptions(); return; }
   const north = northOf(doc);
   const lives = doc.elements.filter((x) => x.type === 'elev' && (!x.planId || x.planId === doc.id));
-  const titles = new Set(doc.elements.filter((x) => x.type === 'text' && !x.elevOf && / ELEVATION$/.test(x.text || '')).map((x) => x.text.trim().toUpperCase()));
+  // (notes show in capitals whatever was typed: compare that way, spaces tidied)
+  const titles = new Set(doc.elements.filter((x) => x.type === 'text' && !x.elevOf).map((x) => (x.text || '').toUpperCase().replace(/\s+/g, ' ').trim()).filter((t) => / ELEVATION$/.test(t)));
   const has = (pl) => lives.some((x) => x.d[0] * pl.d[0] + x.d[1] * pl.d[1] > 0.999) || titles.has(`${compass(pl.d, north)} ELEVATION`);
   const made = all.filter((pl) => !has(pl)).map((pl) => ({ id: uid(), type: 'elev', ...pl, H, hidden: [] }));
   if (!made.length) { elevFresh = { all, H }; renderOptions(); return; } // (then: which side to make afresh)
