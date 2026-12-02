@@ -135,17 +135,26 @@ function titleBlock(ctx, L, opts, ink) {
   const vertical = L.pos === 'left' || L.pos === 'right';
   const len = vertical ? T.h : T.w, dep = vertical ? T.w : T.h;
   const sepTop = vertical ? L.pos === 'right' : L.pos === 'bottom'; // the edge that faces the drawing
+  // on the side, the sheet number gets its own square box at the bottom corner, reading upright
+  const nb = vertical && opts.sheetNo ? dep : 0;
   ctx.save();
   if (vertical) { ctx.translate(T.x, T.y + T.h); ctx.rotate(-Math.PI / 2); } else ctx.translate(T.x, T.y);
   ctx.lineWidth = 0.02;
   ctx.beginPath(); const ys = sepTop ? 0 : dep; ctx.moveTo(0, ys); ctx.lineTo(len, ys); ctx.stroke();
   // side by side: title, sheet number + date | scale + bar (north is shown on the plan itself)
-  const c1 = len * 0.5;
+  const c1 = nb + (len - nb) * 0.5;
   ctx.lineWidth = 0.012;
   ctx.beginPath(); ctx.moveTo(c1, 0); ctx.lineTo(c1, dep); ctx.stroke();
-  titleCell(ctx, 0, 0, c1, dep, opts);
+  if (nb) { ctx.beginPath(); ctx.moveTo(nb, 0); ctx.lineTo(nb, dep); ctx.stroke(); }
+  titleCell(ctx, nb, 0, c1 - nb, dep, nb ? { ...opts, sheetNo: null } : opts);
   scaleCell(ctx, c1, 0, len - c1, dep, opts, L.R, ink);
   ctx.restore();
+  if (nb) {
+    const room = T.w - 2 * PAD;
+    let nh = 0.4;
+    nh = Math.min(nh, (nh * room) / Math.max(1e-6, measureText(opts.sheetNo, nh).w));
+    text(ctx, opts.sheetNo, T.x + T.w / 2, T.y + T.h - nb / 2 - nh / 2, nh, true, 'center');
+  }
 }
 
 const PAD = 0.16;
