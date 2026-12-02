@@ -147,23 +147,25 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     let c = centers.get(w.id).map((q) => [q[0], q[1]]);
     if (c.length < 2) continue;
     const closed = Math.hypot(c[0][0] - c[c.length - 1][0], c[0][1] - c[c.length - 1][1]) < 0.5;
-    const caps = [], miters = []; // miters: [end index, the wall it meets at a corner]
+    const caps = [], miters = [], tees = []; // miters: [end index, the wall it meets at a corner]; tees: [end index, the wall whose side it runs into]
     if (!closed) {
       for (const atEnd of [false, true]) {
         const k = atEnd ? c.length - 1 : 0, q = c[k];
         // joined at a corner (to another wall's end): each face runs on to meet the matching face of
         // that wall (outside to outside, inside to inside); joined into the side of another wall (a
         // partition): as it is; not joined: a free end, with its end face
-        let joined = false, corner = null;
+        let joined = false, corner = null, tee = null;
         for (const v of walls) {
           if (v === w) continue;
           const vc = centers.get(v.id), hit = closestOnPolyline(q, vc);
           if (hit.d >= Math.max(1.5, v.thick / 2 + 0.5)) continue; // (drawn by hand, ends often stop a little short)
           joined = true;
+          if (!tee || hit.d < tee.d) tee = { v, vc, seg: hit.seg, d: hit.d };
           const nearEnd = Math.min(Math.hypot(q[0] - vc[0][0], q[1] - vc[0][1]), Math.hypot(q[0] - vc[vc.length - 1][0], q[1] - vc[vc.length - 1][1]));
           if (nearEnd <= v.thick / 2 + 1.5 && !corner) corner = { v, vc, seg: hit.seg };
         }
         if (corner) miters.push([k, corner]);
+        else if (tee) tees.push([k, tee]);
         else if (!joined) caps.push(k);
       }
     }
@@ -185,6 +187,21 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
         const outside = n[0] * body[0] + n[1] * body[1] < 0;
         const t = outside ? Math.max(...ts) : Math.min(...ts);
         F[k] = [P0[0] + u[0] * t, P0[1] + u[1] * t];
+      }
+    }
+    // run into the side of another wall: both faces stop at that wall's near face (so where they meet,
+    // an inside corner, there's an edge to draw, and nothing pokes into the other wall)
+    for (const [k, { v, vc, seg }] of tees) {
+      const q = c[k], o = c[k === 0 ? 1 : c.length - 2], L = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1, u = [(q[0] - o[0]) / L, (q[1] - o[1]) / L];
+      const a = vc[seg], b = vc[Math.min(seg + 1, vc.length - 1)], Lv = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const nv = [-(b[1] - a[1]) / Lv, (b[0] - a[0]) / Lv];
+      const un = u[0] * nv[0] + u[1] * nv[1];
+      if (Math.abs(un) < 0.3) continue; // (meeting it at a glancing angle: left as drawn)
+      for (const F of sides) {
+        const P0 = F[k];
+        const ts = [1, -1].map((sd) => ((sd * v.thick) / 2 - ((P0[0] - a[0]) * nv[0] + (P0[1] - a[1]) * nv[1])) / un);
+        const t = Math.min(...ts);
+        if (Math.abs(t) < v.thick + 3) F[k] = [P0[0] + u[0] * t, P0[1] + u[1] * t];
       }
     }
     const segsOf = (f) => { const out = []; for (let i = 1; i < f.length; i++) out.push([f[i - 1], f[i]]); return out; };
@@ -404,12 +421,12 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     if (last && last.f === f) last.x1 = x + STEP;
     else runs.push({ f, x0: x, x1: x + STEP });
   }
-  // Same plane (one wall carrying on into the next): no line between them.
+  // Same plane (one wall carrying on into the next, or a hand-drawn wall's slight bend, under ~3°): no line between them.
   const sameSurface = (a, b, x) => {
     if (!a.f || !b.f) return false;
     const cr = a.f.dir[0] * b.f.dir[1] - a.f.dir[1] * b.f.dir[0];
     const la = Math.hypot(...a.f.dir), lb = Math.hypot(...b.f.dir);
-    return Math.abs(cr) / (la * lb) < 0.02 && Math.abs(depthAt(a.f, x) - depthAt(b.f, x)) < 0.75;
+    return Math.abs(cr) / (la * lb) < 0.06 && Math.abs(depthAt(a.f, x) - depthAt(b.f, x)) < 0.75;
   };
   // Stretches of building (one roof each), and where its walls meet the roof
   const stretches = [];
