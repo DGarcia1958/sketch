@@ -94,6 +94,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .popover h3 { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 8px; font-size: 15px; }
 .popover label { display: block; margin: 8px 0; color: var(--muted); font-size: 12px; }
 .popover label > .seg, .popover label > .swatches, .popover label > .row { margin-top: 5px; color: var(--ink); font-size: 14px; }
+/* a long choice list wraps onto more rows instead of running past the box */
+.popover .seg { display: flex; flex-wrap: wrap; max-width: 100%; gap: 1px; background: var(--line); }
+.popover .seg button { flex: 1 0 auto; border-right: 0; background: #0c2d58; }
+.popover .seg button.on { background: var(--accent); }
 .popover .hint { color: var(--muted); font-size: 12px; margin: 4px 0 10px; }
 .row { display: flex; gap: 8px; align-items: center; }
 input[type=range] { flex: 1; }
