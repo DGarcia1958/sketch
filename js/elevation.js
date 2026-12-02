@@ -146,27 +146,46 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     let c = centers.get(w.id).map((q) => [q[0], q[1]]);
     if (c.length < 2) continue;
     const closed = Math.hypot(c[0][0] - c[c.length - 1][0], c[0][1] - c[c.length - 1][1]) < 0.5;
-    const caps = [];
+    const caps = [], miters = []; // miters: [end index, the wall it meets at a corner]
     if (!closed) {
       for (const atEnd of [false, true]) {
-        const k = atEnd ? c.length - 1 : 0, q = c[k], o = c[atEnd ? c.length - 2 : 1];
-        const L = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1, u = [(q[0] - o[0]) / L, (q[1] - o[1]) / L];
-        // joined at a corner (to another wall's end): on to the outside corner; joined into the side of
-        // another wall (a partition): as it is; not joined: a free end, with its end face
-        let ext = 0, joined = false;
+        const k = atEnd ? c.length - 1 : 0, q = c[k];
+        // joined at a corner (to another wall's end): each face runs on to meet the matching face of
+        // that wall (outside to outside, inside to inside); joined into the side of another wall (a
+        // partition): as it is; not joined: a free end, with its end face
+        let joined = false, corner = null;
         for (const v of walls) {
           if (v === w) continue;
-          const vc = centers.get(v.id);
-          if (closestOnPolyline(q, vc).d >= 1.5) continue;
+          const vc = centers.get(v.id), hit = closestOnPolyline(q, vc);
+          if (hit.d >= Math.max(1.5, v.thick / 2 + 0.5)) continue; // (drawn by hand, ends often stop a little short)
           joined = true;
           const nearEnd = Math.min(Math.hypot(q[0] - vc[0][0], q[1] - vc[0][1]), Math.hypot(q[0] - vc[vc.length - 1][0], q[1] - vc[vc.length - 1][1]));
-          if (nearEnd <= v.thick / 2 + 1.5) ext = Math.max(ext, v.thick / 2);
+          if (nearEnd <= v.thick / 2 + 1.5 && !corner) corner = { v, vc, seg: hit.seg };
         }
-        if (ext > 0) c[k] = [q[0] + u[0] * ext, q[1] + u[1] * ext];
+        if (corner) miters.push([k, corner]);
         else if (!joined) caps.push(k);
       }
     }
     const sides = [1, -1].map((side) => offsetPolyline(c, (side * w.thick) / 2, closed));
+    for (const [k, { v, vc, seg }] of miters) {
+      const q = c[k], o = c[k === 0 ? 1 : c.length - 2], L = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1, u = [(q[0] - o[0]) / L, (q[1] - o[1]) / L];
+      const a = vc[seg], b = vc[Math.min(seg + 1, vc.length - 1)], Lv = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const tv = [(b[0] - a[0]) / Lv, (b[1] - a[1]) / Lv], nv = [-tv[1], tv[0]];
+      const un = u[0] * nv[0] + u[1] * nv[1];
+      if (Math.abs(un) < 0.05) continue; // (carrying straight on into it: both faces end at the joint)
+      // which way the other wall's body lies from the corner (its far end)
+      const far = Math.hypot(vc[0][0] - q[0], vc[0][1] - q[1]) > Math.hypot(vc[vc.length - 1][0] - q[0], vc[vc.length - 1][1] - q[1]) ? vc[0] : vc[vc.length - 1];
+      const body = [far[0] - q[0], far[1] - q[1]];
+      for (const F of sides) {
+        const P0 = F[k], n = [P0[0] - q[0], P0[1] - q[1]];
+        // its two choices: where this face's line meets each face of the other wall
+        const ts = [1, -1].map((sd) => ((sd * v.thick) / 2 - ((P0[0] - a[0]) * nv[0] + (P0[1] - a[1]) * nv[1])) / un);
+        // the outside face (on the side away from the other wall) runs to the farther; the inside to the nearer
+        const outside = n[0] * body[0] + n[1] * body[1] < 0;
+        const t = outside ? Math.max(...ts) : Math.min(...ts);
+        F[k] = [P0[0] + u[0] * t, P0[1] + u[1] * t];
+      }
+    }
     const segsOf = (f) => { const out = []; for (let i = 1; i < f.length; i++) out.push([f[i - 1], f[i]]); return out; };
     const all = [...segsOf(sides[0]).map((sg) => [1, sg]), ...segsOf(sides[1]).map((sg) => [-1, sg])];
     // a free end's face, across the wall's thickness
