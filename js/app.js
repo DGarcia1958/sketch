@@ -1343,8 +1343,8 @@ function endPointer(e, cancelled) {
         const src = { x0: Math.round(Math.min(a[0], c[0])), y0: Math.round(Math.min(a[1], c[1])), x1: Math.round(Math.max(a[0], c[0])), y1: Math.round(Math.max(a[1], c[1])) };
         if (!cancelled && src.x1 - src.x0 >= 6 && src.y1 - src.y0 >= 6) {
           if (viewPick.id) { const v = (curSheet().views || []).find((x) => x.id === viewPick.id); if (v) setView(v.id, clampView({ ...v, src })); }
-          else addView(src);
-          viewPick = null;
+          else if (addView(src) === false) src.refused = true; // (still drawing a box: try again)
+          if (!src.refused) viewPick = null;
         }
         renderOptions(); requestRender();
       } else if (drag && (drag.kind === 'page' || drag.kind === 'title' || drag.kind === 'viewMove' || drag.kind === 'viewSrc')) { drag = null; renderOptions(); }
@@ -4981,10 +4981,18 @@ function addView(src) {
     const smaller = VIEW_SCALES.map(([k]) => k).filter((k) => SCALES[k].R > viewBox(v0).R).reverse().find((k) => fits({ ...v0, scale: k }));
     if (smaller) { v0 = { ...v0, scale: smaller }; toast(`Shown at ${SCALES[smaller].label} so it fits the sheet`); }
   }
+  // a view only helps at a larger scale than the sheet's own: at the same scale or smaller, an area
+  // the sheet already shows would just appear twice
+  const f = L.frame, inside = src.x0 < f.x1 && src.x1 > f.x0 && src.y0 < f.y1 && src.y1 > f.y0;
+  if (viewBox(v0).R >= L.R && inside) {
+    toast(`That area is already on this sheet at ${S.scale === 'fit' ? 'its scale' : SCALES[S.scale].label}. A view is for showing part of the drawing larger, like a detail: draw a smaller box around just that part.`, 6000);
+    return false;
+  }
   const b = viewBox(v0);
   const v = clampView({ ...v0, x: L.win.x + L.win.w - b.w - 0.25, y: L.win.y + 0.25 }, L); // (top right of the window, to start)
   setSheet({ views: [...(S.views || []), v] });
   curViewId = v.id;
+  return true;
 }
 // On screen: each view's box on the sheet, drawn at its scale as it will print, and the area of the
 // drawing it shows outlined where it lies.
