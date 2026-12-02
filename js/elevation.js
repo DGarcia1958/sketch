@@ -575,9 +575,11 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
   for (const [k, t] of pmarks.entries()) marks.push([t, `T.O. PARAPET ${fmt(t)}`, `LP${k}`]);
   for (const [lev, text, key] of marks) {
     const x0 = xL - measureText(text, mh).w - 14; // the note, then the marker, along a short line
-    // the lowest finish floor: a faint dashed line right across, from its note
-    if (/^FIN\. FLR\./.test(text) && Math.abs(lev - lowest) < 0.01) line([[x0, lev], [xmax, lev]], 'fine', `${key}:l`, { dash: true, faint: true, w: 0.6 });
-    else line([[x0, lev], [xL, lev]], 'fine', `${key}:l`);
+    // each runs from its note to just short of the building (never across it, so the walls stay whole);
+    // the lowest finish floor's faint and dashed
+    const end = xmin - 6;
+    if (/^FIN\. FLR\./.test(text) && Math.abs(lev - lowest) < 0.01) line([[x0, lev], [end, lev]], 'fine', `${key}:l`, { dash: true, faint: true, w: 0.6 });
+    else line([[x0, lev], [end, lev]], 'fine', `${key}:l`);
     line([[xL - 9, lev + 6], [xL - 6, lev], [xL - 3, lev + 6], [xL - 9, lev + 6]], 'fine', `${key}:m`); // level marker
     out.push({ k: 'text', key: `${key}:t`, x: x0, hTop: lev + 3 + mh, text, h: mh, bold: false });
   }
