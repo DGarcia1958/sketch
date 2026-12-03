@@ -3164,6 +3164,16 @@ function endSelectDrag(cancelled) {
         if (el.type === 'elev' && el.ref && el.refLock) continue;
         if (el.type !== 'area' && r && r.x0 >= box.x0 && r.x1 <= box.x1 && r.y0 >= box.y0 && r.y1 <= box.y1) selection.add(el.id);
       }
+      // roofs, patios and decks on the walls picked come along (their overhangs often reach past the box)
+      const wallsIn = doc.elements.filter((e) => e.type === 'wall' && selection.has(e.id));
+      if (wallsIn.length) {
+        const wb = unionBounds(wallsIn.map((w) => elementBounds(w, byId)));
+        for (const el of doc.elements) {
+          if ((el.type !== 'roof' && el.type !== 'patio') || selection.has(el.id) || !el.pts) continue;
+          const pad = (el.overhang || 0) + 30;
+          if (el.pts.every((q) => q[0] >= wb.x0 - pad && q[0] <= wb.x1 + pad && q[1] >= wb.y0 - pad && q[1] <= wb.y1 + pad)) selection.add(el.id);
+        }
+      }
       expandGroups();
     }
     renderOptions();
