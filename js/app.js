@@ -14,7 +14,7 @@ import { roofGeometry, edgeKind, roofPlanLines } from './roof.js';
 import { defaultLowEdge, patioLowZ, patioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
 import { WINDOW_STYLES, DOOR_STYLES, mullionAlong } from './estyles.js';
 import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
-import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox, viewTitleBox } from './export.js';
+import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox, viewTitleBox, calloutGeom, TAG_OFF } from './export.js';
 import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
 import { saveDrawing, getDrawing, deleteDrawing, listDrawings, requestPersistence } from './store.js';
@@ -1123,6 +1123,9 @@ canvas.addEventListener('pointerdown', (e) => {
       if (viewPick) { drag = { kind: 'viewPick', start: wp, cur: wp }; break; }
       // a view: its box on the sheet moves it on the paper; the outline of its area moves what it shows
       { const L0 = exportLayout(), vs = curSheet().views || [];
+        // a detail bubble's tag drags on its own (any sheet's view whose bubble shows here)
+        const onTag = sheetCallouts().reverse().find((c) => { const g = calloutGeom(L0, c); return inRect(wp, paperRectOnSheet({ x: g.tc[0] - g.r, y: g.tc[1] - g.r, w: 2 * g.r, h: 2 * g.r }, L0)); });
+        if (onTag) { if (vs.some((v) => v.id === onTag.id) && curViewId !== onTag.id) { curViewId = onTag.id; renderOptions(); } drag = { kind: 'viewTag', id: onTag.id, start: wp, d0: onTag.tagd || TAG_OFF, R: L0.R }; requestRender(); break; }
         // a view's title drags on its own
         const onTitle = [...vs].reverse().find((v) => v.title && inRect(wp, paperRectOnSheet(viewTitleBox(v), L0)));
         if (onTitle) { if (curViewId !== onTitle.id) { curViewId = onTitle.id; renderOptions(); } drag = { kind: 'viewTitle', id: onTitle.id, start: wp, dx0: onTitle.tdx || 0, dy0: onTitle.tdy || 0, R: L0.R }; requestRender(); break; }
@@ -1238,6 +1241,9 @@ function onPointerMove(e) {
     } else if (prefs.tool === 'export' && drag && drag.kind === 'viewMove') {
       const v = (curSheet().views || []).find((x) => x.id === drag.id), q = 0.125; // (on the paper, in 1/8" steps)
       if (v) setView(drag.id, clampView({ ...v, x: Math.round((drag.x0 + (wp[0] - drag.start[0]) / drag.R) / q) * q, y: Math.round((drag.y0 + (wp[1] - drag.start[1]) / drag.R) / q) * q }));
+    } else if (prefs.tool === 'export' && drag && drag.kind === 'viewTag') {
+      const q = 1 / 16, d = [0, 1].map((k) => Math.round((drag.d0[k] + (wp[k] - drag.start[k]) / drag.R) / q) * q);
+      setView(drag.id, { tagd: d });
     } else if (prefs.tool === 'export' && drag && drag.kind === 'viewTitle') {
       const v = (curSheet().views || []).find((x) => x.id === drag.id), q = 1 / 16; // (on the paper, in 1/16" steps)
       if (v) {
@@ -1360,7 +1366,7 @@ function endPointer(e, cancelled) {
           if (!src.refused) viewPick = null;
         }
         renderOptions(); requestRender();
-      } else if (drag && (drag.kind === 'page' || drag.kind === 'title' || drag.kind === 'viewMove' || drag.kind === 'viewTitle' || drag.kind === 'viewSrc')) { drag = null; renderOptions(); }
+      } else if (drag && (drag.kind === 'page' || drag.kind === 'title' || drag.kind === 'viewMove' || drag.kind === 'viewTitle' || drag.kind === 'viewTag' || drag.kind === 'viewSrc')) { drag = null; renderOptions(); }
       break;
     case 'stretch': {
       const d = drag; drag = null;
@@ -4973,7 +4979,16 @@ function setSheet(patch, s = curSheet()) {
 // A view: another area of the drawing (src, in drawing inches) shown on the sheet at its own scale,
 // in a box whose top-left is at x, y (paper inches). The drawing itself stays full size.
 const curView = () => (curSheet().views || []).find((v) => v.id === curViewId) || null;
-function setView(id, patch) { setSheet({ views: (curSheet().views || []).map((v) => (v.id === id ? { ...v, ...patch } : v)) }); }
+function setView(id, patch) {
+  const S = sheetsOf().find((x) => (x.views || []).some((v) => v.id === id)) || curSheet();
+  setSheet({ views: (S.views || []).map((v) => (v.id === id ? { ...v, ...patch } : v)) }, S);
+}
+// A view's detail number: its own, or its place among the sheet's views
+function numberedViews(S) { return (S.views || []).map((v, i) => ({ ...v, num: v.num || String(i + 1) })); }
+// every view's bubble, for the plan on whichever sheet shows its area
+function sheetCallouts() {
+  return sheetsOf().flatMap((S) => numberedViews(S).filter((v) => v.bubble !== false).map((v) => ({ id: v.id, src: v.src, num: v.num, sheetNo: S.number, tagd: v.tagd })));
+}
 // A view's box on the sheet, in the drawing's units (where the sheet lies over the drawing)
 function viewRectOnSheet(v, L = exportLayout()) {
   const b = viewBox(v), sh = sheetRect(L);
@@ -4992,7 +5007,8 @@ function clampView(v, L = exportLayout()) {
 }
 function addView(src) {
   const S = curSheet(), L = exportLayout();
-  let v0 = { id: uid(), scale: prefs.viewScale || '1', src, x: 0, y: 0 };
+  const nums = numberedViews(S).map((v) => parseInt(v.num, 10)).filter((n) => n > 0);
+  let v0 = { id: uid(), scale: prefs.viewScale || '1', src, x: 0, y: 0, num: String(Math.max(0, ...nums) + 1) };
   // (a smaller scale, if the area is too big for the window at the last one used)
   const fits = (v) => { const b = viewBox(v); return b.w <= L.win.w && b.h <= L.win.h; };
   if (!fits(v0)) {
@@ -5073,7 +5089,7 @@ function exportLayout(s = curSheet()) {
   return pageLayout({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, c: s.c }, drawingBounds(doc.elements));
 }
 // What goes in a sheet's title block.
-const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, roofView: sheetRoofView(s), name: doc.name, title_text: s.title || (s.title2 ? '' : doc.name), title2: s.title2 || '', sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, views: s.views || [], north: doc.north });
+const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, roofView: sheetRoofView(s), name: doc.name, title_text: s.title || (s.title2 ? '' : doc.name), title2: s.title2 || '', sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, views: numberedViews(s), callouts: sheetCallouts(), north: doc.north });
 // A new sheet like the current one, placed just to its right.
 function addSheet() {
   const s = curSheet(), L = exportLayout(s), w = sheetRect(L).w + 24; // the next sheet, 2' along
@@ -5343,9 +5359,16 @@ function renderOptionsBar() {
           if (t == null) return;
           setView(CV.id, clampView({ ...CV, title: t.trim() })); renderOptions(); requestRender();
         });
+        const NV = numberedViews(curSheet()).find((v) => v.id === CV.id);
+        button(`No. ${NV.num}…`, () => {
+          const t = prompt('Detail number (shown in its title and in the bubble on the plan)', NV.num);
+          if (t == null || !t.trim()) return;
+          setView(CV.id, { num: t.trim() }); renderOptions(); requestRender();
+        });
+        button(CV.bubble === false ? 'Bubble: off' : 'Bubble: on', () => { setView(CV.id, { bubble: CV.bubble === false }); renderOptions(); requestRender(); });
         button('New area…', () => { viewPick = { id: CV.id }; renderOptions(); requestRender(); });
         button('Remove view', () => { setSheet({ views: (curSheet().views || []).filter((v) => v.id !== CV.id) }); curViewId = null; renderOptions(); requestRender(); }, 'danger');
-        label('Drag the view\'s box to place it on the sheet; drag its outlined area to show another part');
+        label('Drag the view\'s box to place it on the sheet; drag its outlined area to show another part; drag its title or bubble tag to move them');
         break;
       }
       button('+ View', () => { viewPick = {}; curViewId = null; renderOptions(); requestRender(); });

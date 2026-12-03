@@ -138,6 +138,11 @@ export function drawPageDecor(ctx, L, opts) {
   ctx.lineWidth = 0.02;
   ctx.strokeRect(MARGIN, MARGIN, L.pw - 2 * MARGIN, L.ph - 2 * MARGIN);
   if (opts.title) titleBlock(ctx, L, opts, ink);
+  // detail bubbles over the plan (in the drawing window, so they read on its colour)
+  const wink = opts.style === 'white' ? '#111111' : 'rgba(255,255,255,0.92)';
+  const wbg = opts.style === 'white' ? '#ffffff' : COLORS.bg;
+  for (const c of opts.callouts || []) callout(ctx, L, opts, c, wink, wbg);
+  ctx.strokeStyle = ink; ctx.fillStyle = ink;
   for (const v of opts.views || []) if (v.title) viewTitle(ctx, v, L, opts);
   ctx.restore();
 }
@@ -157,6 +162,7 @@ function text(ctx, str, x, y, h, bold, align = 'left') {
 export const VIEW_TITLE_H = 0.6;
 const VIEW_NICE_FT = [1, 2, 4, 5, 8, 10, 16, 20, 25, 32, 40, 50, 64, 80, 100, 160, 200];
 const VT = { th: 18 / 96, gap: 0.12, rule: 11 / 96, bar: 9 / 96, lh: 0.07, bh: 0.045, nh: 0.055 };
+const VC = { r: 0.21, nh: 0.12, gap: 0.1 }; // the detail number's circle, left of the title
 function viewTitleParts(v) {
   const b = viewBox(v), t = v.title.toUpperCase();
   const label = `SCALE: ${SCALES[v.scale].label}`;
@@ -168,10 +174,18 @@ function viewTitleParts(v) {
 export function viewTitleBox(v) {
   const q = viewTitleParts(v);
   const x = q.b.x + (v.tdx || 0), y = q.b.y + q.b.h + VT.gap + (v.tdy || 0);
-  return { x, y, w: Math.max(q.tw, q.bx + q.L + 0.05), h: VT.th + VT.rule + VT.bar + VT.bh + VT.nh * 1.6 };
+  const ci = v.num ? 2 * VC.r + VC.gap : 0; // (room for the circle)
+  return { x, y, w: ci + Math.max(q.tw, q.bx + q.L + 0.05), h: VT.th + VT.rule + VT.bar + VT.bh + VT.nh * 1.6, ci };
 }
 function viewTitle(ctx, v, L, opts) {
-  const q = viewTitleParts(v), { x, y } = viewTitleBox(v);
+  const q = viewTitleParts(v), tb = viewTitleBox(v), y = tb.y, x = tb.x + tb.ci;
+  // the detail number in a circle, to the left, centred up and down on the title
+  if (v.num) {
+    const cx = tb.x + VC.r, cy = y + tb.h / 2;
+    ctx.lineWidth = (LINE_WEIGHTS.medium / 96) * lineFactor(L.R, opts.lines);
+    ctx.beginPath(); ctx.arc(cx, cy, VC.r, 0, Math.PI * 2); ctx.stroke();
+    text(ctx, String(v.num), cx, cy - VC.nh / 2, VC.nh, false, 'center');
+  }
   text(ctx, q.t, x, y, VT.th, false);
   // the rule: a Heavy line, as it prints at this sheet's scale and Lines choice
   ctx.lineWidth = (LINE_WEIGHTS.heavy / 96) * lineFactor(L.R, opts.lines); ctx.lineCap = 'butt';
@@ -187,6 +201,47 @@ function viewTitle(ctx, v, L, opts) {
     ctx.stroke();
   }
   for (const [s2, at] of [['0', bx], [`${q.ft / 2}'`, bx + q.L / 2], [`${q.ft}'`, bx + q.L]]) text(ctx, s2, at, by + VT.bh + VT.nh * 0.4, VT.nh, false, 'center');
+}
+
+// A detail bubble: a light dashed outline with round corners around the area a view enlarges,
+// on the plan, with a tag: a circle split across, the detail number above and the sheet it is
+// on below. The tag sits off the bubble's top-right corner unless dragged (tagd: paper inches).
+export const TAG_OFF = [0.35, -0.3];
+const TAG = { r: 0.21, nh: 0.1, sh: 0.075, rad: 0.15, off: TAG_OFF };
+export function calloutGeom(L, c) {
+  const P = (x, y) => [L.win.x + (x - L.frame.x0) / L.R, L.win.y + (y - L.frame.y0) / L.R];
+  const [x0, y0] = P(c.src.x0, c.src.y0), [x1, y1] = P(c.src.x1, c.src.y1);
+  const d = c.tagd || TAG.off;
+  return { x0, y0, x1, y1, rad: Math.min(TAG.rad, (x1 - x0) / 2, (y1 - y0) / 2), tc: [x1 + d[0], y0 + d[1]], r: TAG.r };
+}
+function callout(ctx, L, opts, c, ink, bg) {
+  const g = calloutGeom(L, c), W = L.win;
+  if (g.x1 < W.x || g.x0 > W.x + W.w || g.y1 < W.y || g.y0 > W.y + W.h) return; // (not on this sheet)
+  const lf = lineFactor(L.R, opts.lines);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(W.x, W.y, W.w, W.h); ctx.clip();
+  ctx.strokeStyle = ink; ctx.fillStyle = ink; ctx.lineCap = 'butt';
+  // the bubble
+  ctx.lineWidth = (LINE_WEIGHTS.fine / 96) * lf; ctx.setLineDash([0.1, 0.06]);
+  ctx.beginPath(); ctx.roundRect(g.x0, g.y0, g.x1 - g.x0, g.y1 - g.y0, g.rad); ctx.stroke();
+  ctx.setLineDash([]);
+  // the leader: from the nearest point of the bubble to the tag
+  const [tx, ty] = g.tc, cl = (a, lo, hi) => Math.max(lo, Math.min(hi, a));
+  const qx = cl(tx, g.x0 + g.rad, g.x1 - g.rad), qy = cl(ty, g.y0 + g.rad, g.y1 - g.rad);
+  const dl = Math.hypot(tx - qx, ty - qy);
+  if (dl > g.rad + g.r) {
+    const ux = (tx - qx) / dl, uy = (ty - qy) / dl;
+    ctx.beginPath(); ctx.moveTo(qx + ux * g.rad, qy + uy * g.rad); ctx.lineTo(tx - ux * g.r, ty - uy * g.r); ctx.stroke();
+  }
+  // the tag
+  ctx.beginPath(); ctx.arc(tx, ty, g.r, 0, Math.PI * 2);
+  ctx.fillStyle = bg; ctx.fill(); ctx.fillStyle = ink;
+  ctx.lineWidth = (LINE_WEIGHTS.medium / 96) * lf; ctx.stroke();
+  ctx.lineWidth = (LINE_WEIGHTS.fine / 96) * lf;
+  ctx.beginPath(); ctx.moveTo(tx - g.r, ty); ctx.lineTo(tx + g.r, ty); ctx.stroke();
+  text(ctx, String(c.num || ''), tx, ty - g.r / 2 - TAG.nh / 2 + 0.01, TAG.nh, false, 'center');
+  text(ctx, String(c.sheetNo || '—'), tx, ty + g.r / 2 - TAG.sh / 2 - 0.01, TAG.sh, false, 'center');
+  ctx.restore();
 }
 
 function titleBlock(ctx, L, opts, ink) {
