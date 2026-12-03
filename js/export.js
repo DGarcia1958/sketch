@@ -151,15 +151,28 @@ function text(ctx, str, x, y, h, bold, align = 'left') {
   return w;
 }
 
-// Under a view: its title, underlined, with its scale beneath (VIEW_TITLE_H inches in all).
-export const VIEW_TITLE_H = 0.42;
+// Under a view: its title (as an 18" note prints at 1/8" = 1'-0": the size and weight of the plan's
+// own title), underlined, with its scale and a scale bar beneath, like the plan's scale bar.
+export const VIEW_TITLE_H = 0.58;
+const VIEW_NICE_FT = [1, 2, 4, 5, 8, 10, 16, 20, 25, 32, 40, 50, 64, 80, 100, 160, 200];
 function viewTitle(ctx, v) {
-  const b = viewBox(v), x = b.x, y = b.y + b.h + 0.1;
-  const t = v.title.toUpperCase(), th = 0.15;
-  const w = text(ctx, t, x, y, th, true);
+  const b = viewBox(v), x = b.x, y = b.y + b.h + 0.12;
+  const t = v.title.toUpperCase(), th = 18 / 96;
+  const w = text(ctx, t, x, y, th, false);
   ctx.lineWidth = 0.012;
-  ctx.beginPath(); ctx.moveTo(x, y + th + 0.05); ctx.lineTo(x + Math.max(w, 1), y + th + 0.05); ctx.stroke();
-  text(ctx, `SCALE: ${SCALES[v.scale].label}`, x, y + th + 0.1, 0.075, false);
+  ctx.beginPath(); ctx.moveTo(x, y + th + 0.06); ctx.lineTo(x + w, y + th + 0.06); ctx.stroke();
+  // the scale, in words, then the bar (sizes as the scale bar's, on paper)
+  const label = `SCALE: ${SCALES[v.scale].label}`, lh = 0.07, bh = 0.045, nh = 0.055;
+  const ft = VIEW_NICE_FT.find((f) => (f * 12) / b.R >= 0.9) || 200, L = (ft * 12) / b.R;
+  const by = y + th + 0.16, bx = x + measureText(label, lh).w + 0.12;
+  text(ctx, label, x, by + bh / 2 - lh / 2, lh, false);
+  ctx.lineWidth = 0.008;
+  for (let k = 0; k < 4; k++) {
+    ctx.beginPath(); ctx.rect(bx + (L * k) / 4, by, L / 4, bh);
+    if (k % 2 === 0) ctx.fill();
+    ctx.stroke();
+  }
+  for (const [s2, at] of [['0', bx], [`${ft / 2}'`, bx + L / 2], [`${ft}'`, bx + L]]) text(ctx, s2, at, by + bh + nh * 0.4, nh, false, 'center');
 }
 
 function titleBlock(ctx, L, opts, ink) {
