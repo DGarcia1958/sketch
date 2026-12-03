@@ -12,7 +12,7 @@ import {
 } from './model.js';
 import { computeRoom } from './fill.js';
 import { roofGeometry, edgeKind, roofPlanLines } from './roof.js';
-import { defaultHighEdge, patioLowZ, patioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
+import { defaultHighEdge, patioLowZ, patioMark, onPatioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
 import { WINDOW_STYLES, DOOR_STYLES, mullionAlong } from './estyles.js';
 import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
 import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox, viewTitleBox, calloutGeom, calloutHosts, TAG_OFF, withoutNorth } from './export.js';
@@ -2986,7 +2986,7 @@ function startSelectDrag(wp, sp) {
     return;
   }
   // a patio's or deck's level marker: drag it to where its level should read
-  const pm = doc.elements.find((e) => e.type === 'patio' && e.pts && e.pts.length >= 3 && (() => { const m = patioMark(e), q = toScreen(m); if (Math.hypot(q[0] - sp[0], q[1] - sp[1]) <= 14) return true; const w = toWorld(sp[0], sp[1]); return w[0] >= m[0] && w[0] <= m[0] + 50 && w[1] >= m[1] - 9 && w[1] <= m[1] + (e.slope > 0 ? 20 : 0); })());
+  const pm = doc.elements.find((e) => e.type === 'patio' && e.pts && e.pts.length >= 3 && (() => { const q = toScreen(patioMark(e)); return Math.hypot(q[0] - sp[0], q[1] - sp[1]) <= 14 || onPatioMark(e, toWorld(sp[0], sp[1])); })());
   if (pm) {
     if (!selection.has(pm.id)) { selection.clear(); selection.add(pm.id); renderOptions(); }
     drag = { kind: 'pmark', id: pm.id, start: wp, sp0: sp, m0: patioMark(pm), moved: false };

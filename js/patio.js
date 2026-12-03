@@ -32,14 +32,33 @@ export function patioZ(pa, p) {
   if (!dr) return pa.level || 0;
   return (pa.level || 0) - (pa.slope / 12) * (p[0] * dr.u[0] + p[1] * dr.u[1] - dr.s0);
 }
-// Where its level marker sits (a target with its level there): mark, once moved; otherwise in the
-// middle
+// Where its level marker sits: for a sloped one, against its high side (a little in from its high edge,
+// where it was put along it, or in the middle of it), its level that of the high side, with its arrow
+// pointing away down the slope; for a level one, where it was put, or in the middle.
+export const MARK_INSET = 6;
 export function patioMark(pa) {
-  if (pa.mark) return pa.mark;
   const P = pa.pts; let a = 0, cx = 0, cy = 0;
   for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length], k = p[0] * q[1] - q[0] * p[1]; a += k; cx += (p[0] + q[0]) * k; cy += (p[1] + q[1]) * k; }
   const c = Math.abs(a) > 1e-9 ? [cx / (3 * a), cy / (3 * a)] : P[0];
-  return c; // (its slope arrow and note sit with it, under its level)
+  const dr = patioDrain(pa);
+  if (!dr) return pa.mark || c;
+  const u = dr.u, t = [-u[1], u[0]], line = dr.s0 + MARK_INSET;
+  let along = (pa.mark || c)[0] * t[0] + (pa.mark || c)[1] * t[1];
+  if (pa.high != null && pa.high < P.length) {
+    // (kept along the high edge, clear of its ends)
+    const e0 = P[pa.high], e1 = P[(pa.high + 1) % P.length], a0 = e0[0] * t[0] + e0[1] * t[1], a1 = e1[0] * t[0] + e1[1] * t[1];
+    const lo = Math.min(a0, a1), hi = Math.max(a0, a1), pad = Math.min(12, (hi - lo) / 2);
+    if (!pa.mark) along = (a0 + a1) / 2;
+    along = Math.max(lo + pad, Math.min(hi - pad, along));
+  }
+  return [u[0] * line + t[0] * along, u[1] * line + t[1] * along];
+}
+// Whether a plan point w is on a patio's level marker group (its level, arrow and slope note), as drawn
+export function onPatioMark(pa, w) {
+  const m = patioMark(pa), dr = patioDrain(pa), v = [w[0] - m[0], w[1] - m[1]];
+  if (!dr) return v[0] >= 0 && v[0] <= 50 && v[1] >= -9 && v[1] <= 0;
+  const along = v[0] * dr.u[0] + v[1] * dr.u[1], across = -v[0] * dr.u[1] + v[1] * dr.u[0];
+  return along >= 0 && along <= 60 && Math.abs(across) <= 10;
 }
 // Its top at its low side
 export function patioLowZ(pa) {

@@ -1169,26 +1169,28 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
     ctx.globalAlpha = 0.9;
     // its level marker: a small target, with the level of its top there; under the level, an arrow
     // down the slope and the slope (they go together: drag the marker and they come along)
-    const m = patioMark(pa), lt = fmtLv(patioZ(pa, m) + planDatum), hs = 6, r = 3.5;
-    levelTarget(ctx, m, lt, s);
-    if (dr && !hideSlopes) {
-      // the arrow runs on along the marker's cross line, to just past the end of the level and the slope
-      // note (under it); its head points down the slope: left or right, or, where the slope runs up or down
-      // the sheet, a short turn up or down at its end
-      const note = `SLOPE ${slopeTxt(pa.slope)}"/FT`, nh = hs * 0.85, u = dr.u;
-      const a = m[0] + r * (u[0] < -Math.abs(u[1]) ? 2.1 : 1.5), b = m[0] + r * 1.7 + Math.max(measureText(lt, hs).w, measureText(note, nh).w) + (Math.abs(u[0]) >= Math.abs(u[1]) ? 6 : 8), y = m[1]; // (room for a turn down past the note)
-      // (the line a little bold; its head bolder)
-      ctx.lineCap = ctx.lineJoin = 'round';
-      let tip, dir;
-      ctx.lineWidth = Math.min(1.5 / s, 0.7);
-      ctx.beginPath(); ctx.moveTo(a, y); ctx.lineTo(b, y);
-      if (Math.abs(u[0]) >= Math.abs(u[1])) { tip = u[0] > 0 ? [b, y] : [a, y]; dir = [Math.sign(u[0]), 0]; }
-      else { dir = [0, Math.sign(u[1])]; tip = [b, y + dir[1] * 8]; ctx.lineTo(...tip); }
-      ctx.stroke();
-      ctx.lineWidth = Math.min(2.8 / s, 1.3);
-      openArrow(ctx, tip, dir, 3.2); // (open, as a dimension's arrowheads are)
-      ctx.save(); ctx.translate(m[0] + r * 1.7, y + 1.8); strokeText(ctx, note, { h: nh }); ctx.restore();
-    }
+    const m = patioMark(pa), hs = 6, r = 3.5;
+    if (!dr || hideSlopes) { levelTarget(ctx, m, fmtLv(patioZ(pa, m) + planDatum), s); ctx.restore(); continue; }
+    // sloped: the target against its high side, with the high side's level; from it an arrow away down the
+    // slope, the level on one side of it and the slope on the other (read from the bottom or the right)
+    const lt = fmtLv((pa.level || 0) + planDatum), note = `SLOPE ${slopeTxt(pa.slope)}"/FT`, nh = hs * 0.85, u = dr.u;
+    levelTarget(ctx, m, '', s);
+    const W = Math.max(measureText(lt, hs).w, measureText(note, nh).w), a0 = r * 1.5, a1 = r * 1.7 + W + 6;
+    ctx.save(); ctx.translate(m[0], m[1]); ctx.rotate(Math.atan2(u[1], u[0]));
+    ctx.lineCap = ctx.lineJoin = 'round'; ctx.lineWidth = Math.min(1.5 / s, 0.7);
+    ctx.beginPath(); ctx.moveTo(a0, 0); ctx.lineTo(a1, 0); ctx.stroke();
+    ctx.lineWidth = Math.min(2.8 / s, 1.3); openArrow(ctx, [a1, 0], [1, 0], 3.2);
+    // (turned to read: when the arrow points left, or straight down, the text reads back toward the target)
+    const flip = u[0] < -1e-6 || (Math.abs(u[0]) <= 1e-6 && u[1] > 0);
+    const put = (t, h, above) => {
+      const w = measureText(t, h).w;
+      ctx.save();
+      if (flip) { ctx.rotate(Math.PI); ctx.translate(-r * 1.7 - w, above ? -2.1 - h : 1.8); }
+      else ctx.translate(r * 1.7, above ? -2.1 - h : 1.8);
+      strokeText(ctx, t, { h }); ctx.restore(); return w;
+    };
+    put(lt, hs, true); put(note, nh, false);
+    ctx.restore();
     ctx.restore();
   }
   for (const p of elements) {
