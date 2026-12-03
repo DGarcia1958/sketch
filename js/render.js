@@ -1175,9 +1175,8 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
       // the arrow runs on along the marker's cross line, to just past the end of the level and the slope
       // note (under it); its head points down the slope: left or right, or, where the slope runs up or down
       // the sheet, a short turn up or down at its end
-      const note = `SLOPES ${slopeTxt(pa.slope)}"/FT`, nh = hs * 0.85, u = dr.u, k = 2.6;
-      const a = m[0] + r * 1.5, b = m[0] + r * 1.7 + Math.max(measureText(lt, hs).w, measureText(note, nh).w) + (Math.abs(u[0]) >= Math.abs(u[1]) ? 2 : 4), y = m[1]; // (room for a turn down past the note)
-      const head = (p, d) => { ctx.moveTo(p[0] - d[0] * k - d[1] * k * 0.55, p[1] - d[1] * k + d[0] * k * 0.55); ctx.lineTo(...p); ctx.lineTo(p[0] - d[0] * k + d[1] * k * 0.55, p[1] - d[1] * k - d[0] * k * 0.55); };
+      const note = `SLOPE ${slopeTxt(pa.slope)}"/FT`, nh = hs * 0.85, u = dr.u;
+      const a = m[0] + r * (u[0] < -Math.abs(u[1]) ? 2.1 : 1.5), b = m[0] + r * 1.7 + Math.max(measureText(lt, hs).w, measureText(note, nh).w) + (Math.abs(u[0]) >= Math.abs(u[1]) ? 6 : 8), y = m[1]; // (room for a turn down past the note)
       // (the line a little bold; its head bolder)
       ctx.lineCap = ctx.lineJoin = 'round';
       let tip, dir;
@@ -1187,7 +1186,7 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
       else { dir = [0, Math.sign(u[1])]; tip = [b, y + dir[1] * 8]; ctx.lineTo(...tip); }
       ctx.stroke();
       ctx.lineWidth = Math.min(2.8 / s, 1.3);
-      ctx.beginPath(); head(tip, dir); ctx.stroke();
+      openArrow(ctx, tip, dir, 3.2); // (open, as a dimension's arrowheads are)
       ctx.save(); ctx.translate(m[0] + r * 1.7, y + 1.8); strokeText(ctx, note, { h: nh }); ctx.restore();
     }
     ctx.restore();
