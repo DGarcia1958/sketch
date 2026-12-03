@@ -4,6 +4,7 @@
 // the chosen architectural scale (or fitted), then saved as PNG or PDF, or printed.
 import { COLORS, drawGrid, drawElements, LINE_WEIGHTS } from './render.js';
 import { strokeText, measureText } from './font.js';
+import { drawPiece } from './furniture.js';
 
 export const PAPERS = {
   letter: { name: 'Letter', w: 11, h: 8.5 },
@@ -118,7 +119,7 @@ export function renderPage(elements, opts, bounds) {
       ctx.fillStyle = COLORS.bg; ctx.fill(); ctx.clip();
       ctx.setTransform(sv, 0, 0, sv, b.x * dpi - v.src.x0 * sv, b.y * dpi - v.src.y0 * sv);
       // (dimensions print the same size as on the rest of the sheet)
-      drawElements(ctx, elements, { scale: sv / (m * wv), annoScale: ((dpi / 48) / m) * (L.R / b.R), style: opts.draw.style, joints: opts.draw.joints, overshootPx: opts.draw.overshootPx, wallWeight: opts.draw.wallWeight, hideSpots: opts.draw.hideSpots, hideSlopes: opts.draw.hideSlopes, roofView: opts.roofView || 'outline' });
+      drawElements(ctx, v.northArrow ? withoutNorth(elements) : elements, { scale: sv / (m * wv), annoScale: ((dpi / 48) / m) * (L.R / b.R), style: opts.draw.style, joints: opts.draw.joints, overshootPx: opts.draw.overshootPx, wallWeight: opts.draw.wallWeight, hideSpots: opts.draw.hideSpots, hideSlopes: opts.draw.hideSlopes, roofView: opts.roofView || 'outline' });
       ctx.restore();
     }
     // border and title block, in inches
@@ -129,6 +130,9 @@ export function renderPage(elements, opts, bounds) {
   }
   return { canvas: cv, layout: L, dpi };
 }
+
+// (a view whose title carries the north arrow leaves out the one placed on the drawing)
+export const withoutNorth = (els) => els.filter((e) => !(e.type === 'furn' && e.kind === 'north'));
 
 // The page border and title block, drawn in paper inches (origin at the page's top-left).
 export function drawPageDecor(ctx, L, opts) {
@@ -163,6 +167,7 @@ export const VIEW_TITLE_H = 0.6;
 const VIEW_NICE_FT = [1, 2, 4, 5, 8, 10, 16, 20, 25, 32, 40, 50, 64, 80, 100, 160, 200];
 const VT = { th: 18 / 96, gap: 0.12, rule: 11 / 96, bar: 9 / 96, lh: 0.07, bh: 0.045, nh: 0.055 };
 const VC = { r: 0.21, nh: 0.18, gap: 0.1 }; // the detail number's circle, left of the title
+const NA = { d: 0.42, gap: 0.14 }; // the north arrow, left of that
 function viewTitleParts(v) {
   const b = viewBox(v), t = v.title.toUpperCase();
   const label = `SCALE: ${SCALES[v.scale].label}`;
@@ -174,14 +179,24 @@ function viewTitleParts(v) {
 export function viewTitleBox(v) {
   const q = viewTitleParts(v);
   const x = q.b.x + (v.tdx || 0), y = q.b.y + q.b.h + VT.gap + (v.tdy || 0);
-  const ci = v.num && v.circle ? 2 * VC.r + VC.gap : 0; // (room for the circle)
-  return { x, y, w: ci + Math.max(q.tw, q.bx + q.L + 0.05), h: VT.th + VT.rule + VT.bar + VT.bh + VT.nh * 1.6, ci };
+  const na = v.northArrow ? NA.d + NA.gap : 0; // (room for the north arrow)
+  const ci = na + (v.num && v.circle ? 2 * VC.r + VC.gap : 0); // (and for the circle)
+  return { na, x, y, w: ci + Math.max(q.tw, q.bx + q.L + 0.05), h: VT.th + VT.rule + VT.bar + VT.bh + VT.nh * 1.6, ci };
 }
 function viewTitle(ctx, v, L, opts) {
   const q = viewTitleParts(v), tb = viewTitleBox(v), y = tb.y, x = tb.x + tb.ci;
   // the detail number in a circle, to the left, centred up and down on the title
+  // the north arrow (as the Library's, turned to north), centred up and down on the title
+  if (v.northArrow) {
+    const k = NA.d / 30; // (the Library's is 30" across)
+    ctx.save();
+    ctx.translate(tb.x + NA.d / 2, y + tb.h / 2 + 0.05); ctx.rotate(((opts.north || 0) * Math.PI) / 180); ctx.scale(k, k);
+    ctx.lineWidth = ((LINE_WEIGHTS.medium / 96) * lineFactor(L.R, opts.lines)) / k; ctx.lineJoin = 'round';
+    drawPiece(ctx, 'north', 30, 30);
+    ctx.restore();
+  }
   if (v.num && v.circle) {
-    const cx = tb.x + VC.r, cy = y + tb.h / 2;
+    const cx = tb.x + tb.na + VC.r, cy = y + tb.h / 2;
     ctx.lineWidth = (LINE_WEIGHTS.medium / 96) * lineFactor(L.R, opts.lines);
     ctx.beginPath(); ctx.arc(cx, cy, VC.r, 0, Math.PI * 2); ctx.stroke();
     text(ctx, String(v.num), cx, cy - VC.nh / 2, VC.nh, true, 'center');

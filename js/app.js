@@ -14,7 +14,7 @@ import { roofGeometry, edgeKind, roofPlanLines } from './roof.js';
 import { defaultLowEdge, patioLowZ, patioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
 import { WINDOW_STYLES, DOOR_STYLES, mullionAlong } from './estyles.js';
 import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
-import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox, viewTitleBox, calloutGeom, calloutHosts, TAG_OFF } from './export.js';
+import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox, viewTitleBox, calloutGeom, calloutHosts, TAG_OFF, withoutNorth } from './export.js';
 import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
 import { saveDrawing, getDrawing, deleteDrawing, listDrawings, requestPersistence } from './store.js';
@@ -5088,7 +5088,7 @@ function drawSheetViews(L, els) {
     ctx.beginPath(); ctx.rect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
     ctx.fillStyle = COLORS.bg; ctx.fill(); ctx.clip();
     ctx.translate(r.x0, r.y0); ctx.scale(L.R / b.R, L.R / b.R); ctx.translate(-v.src.x0, -v.src.y0);
-    drawElements(ctx, els, { scale: 96 / (lineFactor(b.R, prefs.export.lines) * b.R), style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx,
+    drawElements(ctx, v.northArrow ? withoutNorth(els) : els, { scale: 96 / (lineFactor(b.R, prefs.export.lines) * b.R), style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx,
       hideSpots: prefs.showSpots === false, hideSlopes: prefs.showSlopes === false, annoScale: 2 * (L.R / b.R), roofView: sheetRoofView(S), wallWeight: prefs.wallWeight, live: true });
     ctx.restore();
     if (white) Object.assign(COLORS, saved);
@@ -5142,7 +5142,7 @@ function exportLayout(s = curSheet()) {
 // What goes in a sheet's title block.
 // (a sheet of views has no fitted window: its scale only sets its line weights and text sizes)
 const sheetScale = (s) => (viewsOnly(s) && s.scale === 'fit' ? '1/8' : s.scale);
-const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: sheetScale(s), roofView: sheetRoofView(s), name: doc.name, title_text: s.title || (s.title2 ? '' : doc.name), title2: s.title2 || '', sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, views: titledViews(s), callouts: sheetCallouts(), noMain: viewsOnly(s), north: doc.north });
+const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: sheetScale(s), roofView: sheetRoofView(s), name: doc.name, title_text: s.title || (s.title2 ? '' : doc.name), title2: s.title2 || '', sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, views: titledViews(s), callouts: sheetCallouts(), noMain: viewsOnly(s), north: northOf(doc) });
 // A new sheet like the current one, placed just to its right.
 function addSheet() {
   const s = curSheet(), L = exportLayout(s), w = sheetRect(L).w + 24; // the next sheet, 2' along
@@ -5425,6 +5425,10 @@ function renderOptionsBar() {
           const t = prompt('Detail number (shown in its title and in the bubble on the plan)', NV.num);
           if (t == null || !t.trim()) return;
           setView(CV.id, { num: t.trim() }); renderOptions(); requestRender();
+        });
+        button(CV.northArrow ? 'North: on' : 'North: off', () => {
+          if (!CV.title && !CV.northArrow) { toast('Give this view a title first: the north arrow goes beside it'); return; }
+          setView(CV.id, { northArrow: !CV.northArrow }); renderOptions(); requestRender();
         });
         button(CV.bubble === false ? 'Bubble: off' : 'Bubble: on', () => { setView(CV.id, { bubble: CV.bubble === false }); renderOptions(); requestRender(); });
         button('New area…', () => { viewPick = { id: CV.id }; renderOptions(); requestRender(); });
