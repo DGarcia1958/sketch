@@ -352,6 +352,12 @@ function render() {
     ctx.restore();
   }
   drawSelection(els);
+  // a roof's corner that turns inward (while one is dragged there, and for a while after)
+  if (roofBad && (roofBad.live || performance.now() < roofBad.until)) {
+    ctx.save(); ctx.strokeStyle = '#ff4d4d'; ctx.lineWidth = 3 / v.scale;
+    for (const q of roofBad.pts) { ctx.beginPath(); ctx.arc(q[0], q[1], 16 / v.scale, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.restore();
+  }
 
   // Note being written
   if (textEdit) {
@@ -1313,6 +1319,7 @@ function onPointerMove(e) {
       const q = roofCornerSnap(wp, r0);
       roofDrag.d = [q[0] - r0.pts[roofDrag.idx][0], q[1] - r0.pts[roofDrag.idx][1]];
       preview = doc.elements.map((x) => (x.id === roofDrag.id ? { ...x, pts: x.pts.map((p, i) => (i === roofDrag.idx ? q : p)) } : x));
+      markRoofBad(r0.pts.map((p, i) => (i === roofDrag.idx ? q : p)), true);
     } else if (prefs.tool === 'area' && areaDrag) {
       const q = dimSnap(wp);
       const a0 = doc.elements.find((x) => x.id === areaDrag.id);
@@ -1424,13 +1431,14 @@ function endPointer(e, cancelled) {
     case 'text': case 'furn': case 'area': case 'roof': {
       if (prefs.tool === 'roof' && roofDrag) {
         const rd = roofDrag; roofDrag = null;
+        if (roofBad && roofBad.live) roofBad = null;
         const p = preview; preview = null;
         if (rd.moving) {
           tapStart = null;
           if (!cancelled && p) {
             const r1 = p.find((x) => x.id === rd.id);
-            if (r1 && !convexPoly(r1.pts)) toast('That makes the roof bend inward: a roof needs no inside corners (overlap two roofs for an L)', 5000);
-            else commit(p);
+            if (r1 && !convexPoly(r1.pts)) { markRoofBad(r1.pts, false); toast('That makes the roof turn inward at the corner circled in red. A roof can\'t have inside corners: overlap two roofs for an L.', 6000); }
+            else { roofBad = null; commit(p); }
           }
           requestRender(); break;
         }
@@ -1971,6 +1979,25 @@ function roofCornerSnap(p, roof) {
   return snapPoint(p, { ...buildSnapCtx(null, 'line'), walls: [], endpoints: [] }, { allowPaths: false }).point;
 }
 // No inside corners (turning the same way at every corner)
+// The corners of an outline that turn inward (against the way it goes round), nearly straight ones aside
+function insideCorners(P) {
+  let a = 0;
+  for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; }
+  const out = [];
+  for (let i = 0; i < P.length; i++) {
+    const o = P[(i - 1 + P.length) % P.length], b = P[i], c = P[(i + 1) % P.length];
+    const z = (b[0] - o[0]) * (c[1] - b[1]) - (b[1] - o[1]) * (c[0] - b[0]);
+    if (Math.abs(z) < 0.01 * Math.hypot(b[0] - o[0], b[1] - o[1]) * Math.hypot(c[0] - b[0], c[1] - b[1])) continue;
+    if (Math.sign(z) !== Math.sign(a)) out.push(i);
+  }
+  return out;
+}
+let roofBad = null; // { pts, live, until }: a roof's inside corners, shown in red
+function markRoofBad(P, live) {
+  const bad = P ? insideCorners(P) : [];
+  roofBad = bad.length ? { pts: bad.map((i) => P[i]), live, until: performance.now() + 6000 } : null;
+  if (roofBad && !live) setTimeout(requestRender, 6100);
+}
 function convexPoly(P) {
   let sg = 0;
   for (let i = 0; i < P.length; i++) {
@@ -3146,6 +3173,7 @@ function moveSelectDrag(wp, sp) {
     const n = out.pts.length, k = drag.h.idx, nb = [(k + n - 1) % n, (k + 1) % n].find((j) => dist(out.pts[j], q) * doc.view.scale < HANDLE_PX);
     drag.merge = nb != null && n > 3;
     if (drag.merge) out = polyRemove(out, k);
+    if (out.type === 'roof') markRoofBad(out.pts, true);
     preview = els.map((x) => (x.id === out.id ? out : x));
     requestRender(); return;
   }
@@ -3243,7 +3271,11 @@ function endSelectDrag(cancelled) {
   const p = preview;
   preview = null;
   if (!cancelled && p && d.kind === 'rotate') { if (d.deg) commit(keepJoints(doc.elements, p, true)); return; }
-  if (!cancelled && p && (d.kind === 'vertex' || d.moved)) commit(keepJoints(doc.elements, p, d.kind !== 'vertex'));
+  // (a roof dragged out of shape: say where, and leave it as it was)
+  const badRoof = !cancelled && p && d.kind === 'vertex' && d.poly ? p.find((x) => x.id === d.h.id && x.type === 'roof' && !convexPoly(x.pts)) : null;
+  if (d.poly) roofBad = null;
+  if (badRoof) { markRoofBad(badRoof.pts, false); toast('That makes the roof turn inward at the corner circled in red. A roof can\'t have inside corners: overlap two roofs for an L.', 6000); requestRender(); }
+  else if (!cancelled && p && (d.kind === 'vertex' || d.moved)) commit(keepJoints(doc.elements, p, d.kind !== 'vertex'));
   else if (!cancelled && d.kind === 'move' && !d.moved && d.untap) {
     const g = d.untap.group;
     for (const e of doc.elements) if (e.id === d.untap.id || (g && e.group === g)) selection.delete(e.id);
