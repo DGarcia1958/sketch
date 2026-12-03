@@ -27,6 +27,7 @@ export const CATALOG = [
   ] },
   { group: 'Kitchen', items: [
     { kind: 'sink2', name: 'Kitchen sink', w: 33, d: 22 },
+    { kind: 'sinkcorner', name: 'Corner kitchen sink', w: 42, d: 42 },
     { kind: 'fridge', name: 'Refrigerator', w: 36, d: 30 },
     { kind: 'range', name: 'Range', w: 30, d: 26 },
     { kind: 'dw', name: 'Dishwasher', w: 24, d: 24 },
@@ -305,6 +306,17 @@ export function drawPiece(ctx, kind, w, d) {
       rr(ctx, x0 + 2, y0 + 4, w / 2 - 3, d - 6, 3); rr(ctx, x0 + w / 2 + 1, y0 + 4, w / 2 - 3, d - 6, 3);
       ellipse(ctx, 0, y0 + 2, 1, 1);
       break;
+    case 'sinkcorner': {
+      // an L along two walls (the back and left), a bowl in each leg, the faucet in the corner
+      const D = Math.min(22, w * 0.55, d * 0.55), c = 6; // leg depth; the inside corner cut at 45 degrees
+      ctx.moveTo(x0, y0); ctx.lineTo(x0 + w, y0); ctx.lineTo(x0 + w, y0 + D); ctx.lineTo(x0 + D + c, y0 + D);
+      ctx.lineTo(x0 + D, y0 + D + c); ctx.lineTo(x0 + D, y0 + d); ctx.lineTo(x0, y0 + d); ctx.closePath();
+      rr(ctx, x0 + D, y0 + 3, w - D - 3, D - 6, 3); // bowl along the back
+      rr(ctx, x0 + 3, y0 + D, D - 6, d - D - 3, 3); // bowl along the left
+      ellipse(ctx, x0 + D * 0.4, y0 + D * 0.4, 1.5, 1.5); // faucet
+      ctx.moveTo(x0 + D * 0.4 + 1.1, y0 + D * 0.4 + 1.1); ctx.lineTo(x0 + D * 0.85, y0 + D * 0.85); // its spout, toward the cut
+      break;
+    }
     case 'fridge':
       rr(ctx, x0, y0, w, d, 1);
       ctx.moveTo(x0, y0 + d - 3); ctx.lineTo(x0 + w, y0 + d - 3);
