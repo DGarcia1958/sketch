@@ -30,8 +30,10 @@ export function roofGeometry(roof) {
     lines.push({ i, A, B, nin: [v[1] / L, -v[0] / L], c: 0, gable: edgeKind(e) === 'gable', parapet: !!e.parapet, ph: e.ph ?? roof.parapetH ?? 30, pitch: (e.pitch ?? roof.pitch ?? 4) / 12 });
   }
   // inward normals
-  const cen = plateLine.reduce((s, p) => [s[0] + p[0] / n, s[1] + p[1] / n], [0, 0]);
-  for (const l of lines) { l.c = dot(l.nin, l.A); if (dot(l.nin, cen) - l.c < 0) { l.nin = [-l.nin[0], -l.nin[1]]; l.c = -l.c; } }
+  // (from which way the outline goes round, so they're right for any outline, inside corners and all)
+  let area2 = 0;
+  for (let i = 0; i < n; i++) area2 += cross(plateLine[i], plateLine[(i + 1) % n]);
+  for (const l of lines) { if (area2 > 0) l.nin = [-l.nin[0], -l.nin[1]]; l.c = dot(l.nin, l.A); }
   // roof edge outline: each edge pushed out by the overhang (none at a parapet), corners where neighbours meet
   const outLines = lines.map((l) => ({ ...l, c: l.c - (l.parapet ? 0 : oh) }));
   const eave = outLines.map((l, i) => meet(outLines[(i - 1 + n) % n], l) || l.A);
@@ -82,10 +84,38 @@ function clipHalf(poly, a, b) {
   }
   return out;
 }
+// Whether p is inside an outline (any outline: a low-slope roof's may turn inward), its edges counting as in
 function insideConvex(poly, p) {
-  let s = 0;
-  for (let i = 0; i < poly.length; i++) { const c = cross(sub(poly[(i + 1) % poly.length], poly[i]), sub(p, poly[i])); if (Math.abs(c) < 1e-9) continue; if (s === 0) s = Math.sign(c); else if (Math.sign(c) !== s) return false; }
-  return true;
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[j], b = poly[i], v = sub(b, a), L2 = dot(v, v) || 1, t = Math.max(0, Math.min(1, dot(sub(p, a), v) / L2));
+    if (Math.hypot(p[0] - a[0] - v[0] * t, p[1] - a[1] - v[1] * t) < 1e-6) return true;
+    if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < a[0] + ((p[1] - a[1]) * v[0]) / v[1]) inside = !inside;
+  }
+  return inside;
+}
+// An outline in convex pieces: itself, if it is; otherwise triangles (ears clipped off it)
+function convexParts(P) {
+  const n = P.length;
+  let a2 = 0;
+  for (let i = 0; i < n; i++) a2 += cross(P[i], P[(i + 1) % n]);
+  const turn = (a, b, c) => cross(sub(b, a), sub(c, b)) * Math.sign(a2);
+  if (P.every((b, i) => turn(P[(i - 1 + n) % n], b, P[(i + 1) % n]) >= -1e-9)) return [P];
+  const V = P.slice(), out = [];
+  let guard = 0;
+  while (V.length > 3 && guard++ < 1000) {
+    let cut = false;
+    for (let i = 0; i < V.length; i++) {
+      const a = V[(i - 1 + V.length) % V.length], b = V[i], c = V[(i + 1) % V.length];
+      if (turn(a, b, c) <= 1e-9) continue;
+      const tri = [a, b, c];
+      if (V.some((q) => q !== a && q !== b && q !== c && tri.every((x, k) => cross(sub(tri[(k + 1) % 3], x), sub(q, x)) * Math.sign(a2) >= 0))) continue;
+      out.push(tri); V.splice(i, 1); cut = true; break;
+    }
+    if (!cut) break;
+  }
+  if (V.length >= 3) out.push(V);
+  return out;
 }
 
 // The roof over a point (its top, or with under: its underside): the highest roof there, or null.
@@ -111,17 +141,6 @@ function distSeg(p, a, b) { const v = sub(b, a), w = sub(p, a), t = Math.max(0, 
 // where it runs inside another roof's plate line (between two wings).  [[a, b], ...]
 export function roofPlateLines(roofs) {
   const out = [];
-  const insideConvex = (P, p) => {
-    let sign = 0;
-    for (let i = 0; i < P.length; i++) {
-      const a = P[i], b = P[(i + 1) % P.length], c = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-      if (Math.abs(c) < 1e-6 * Math.hypot(b[0] - a[0], b[1] - a[1])) continue;
-      const sg = Math.sign(c);
-      if (sign && sg !== sign) return false;
-      sign = sg;
-    }
-    return true;
-  };
   for (const r of roofs) {
     const P = r.pts, n = P.length;
     if (!((r.overhang ?? 12) > 0)) continue;
@@ -189,7 +208,8 @@ export function roofPlanLines(roofs) {
   }
   // valleys: where two roofs' facets cross, the line along which they're the same height
   for (let i = 0; i < geos.length; i++) for (let j = i + 1; j < geos.length; j++) {
-    for (const fa of geos[i].facets) for (const fb of geos[j].facets) {
+    const parts = (g) => g.facets.flatMap((f) => convexParts(f.poly).map((poly) => ({ plane: f.plane, poly })));
+    for (const fa of parts(geos[i])) for (const fb of parts(geos[j])) {
       let poly = fa.poly;
       const P = fb.poly, cb = P.reduce((s, q) => [s[0] + q[0] / P.length, s[1] + q[1] / P.length], [0, 0]);
       for (let k = 0; k < P.length && poly.length >= 3; k++) {

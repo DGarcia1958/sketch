@@ -1319,7 +1319,7 @@ function onPointerMove(e) {
       const q = roofCornerSnap(wp, r0);
       roofDrag.d = [q[0] - r0.pts[roofDrag.idx][0], q[1] - r0.pts[roofDrag.idx][1]];
       preview = doc.elements.map((x) => (x.id === roofDrag.id ? { ...x, pts: x.pts.map((p, i) => (i === roofDrag.idx ? q : p)) } : x));
-      markRoofBad(r0.pts.map((p, i) => (i === roofDrag.idx ? q : p)), true);
+      { const r1 = { ...r0, pts: r0.pts.map((p, i) => (i === roofDrag.idx ? q : p)) }; if (roofShapeOK(r1)) roofBad = null; else markRoofBad(r1.pts, true); }
     } else if (prefs.tool === 'area' && areaDrag) {
       const q = dimSnap(wp);
       const a0 = doc.elements.find((x) => x.id === areaDrag.id);
@@ -1437,7 +1437,7 @@ function endPointer(e, cancelled) {
           tapStart = null;
           if (!cancelled && p) {
             const r1 = p.find((x) => x.id === rd.id);
-            if (r1 && !convexPoly(r1.pts)) { markRoofBad(r1.pts, false); toast('That makes the roof turn inward at the corner circled in red. A roof can\'t have inside corners: overlap two roofs for an L.', 6000); }
+            if (r1 && !roofShapeOK(r1)) refuseRoof(r1);
             else { roofBad = null; commit(p); }
           }
           requestRender(); break;
@@ -1899,7 +1899,7 @@ function roofTap(wp) {
           }
           // low slope: the edge it slopes down to; gable: a gable end or not; otherwise: set that edge on its own
           if (form === 'shed' || form === 'gable') {
-            commit(doc.elements.map((e) => (e.id === cur.id ? shapeRoof(cur, form, form === 'shed' ? { low: i } : { toggle: i }) : e)));
+            { const r1 = shapeRoof(cur, form, form === 'shed' ? { low: i } : { toggle: i }); if (!roofShapeOK(r1)) refuseRoof(r1); else commit(doc.elements.map((e) => (e.id === cur.id ? r1 : e))); }
             roofEdge = null;
           } else roofEdge = roofEdge === i ? null : i;
           renderOptions(); requestRender(); return;
@@ -1998,6 +1998,15 @@ function markRoofBad(P, live) {
   roofBad = bad.length ? { pts: bad.map((i) => P[i]), live, until: performance.now() + 6000 } : null;
   if (roofBad && !live) setTimeout(requestRender, 6100);
 }
+// Whether a roof's outline works for its form: a low-slope (shed) or flat roof is one plane, any outline
+// will do; with two or more sloping edges (hips, gables) the planes meet in hips and ridges, which need
+// every corner turning out (an L is two roofs, overlapped)
+function roofShapeOK(r) {
+  const sloped = r.pts.filter((_, i) => edgeKind((r.edges || [])[i]) === 'eave').length;
+  return sloped <= 1 || convexPoly(r.pts);
+}
+const ROOF_INSIDE_MSG = 'A hip or gable roof can\'t turn inward (the corner circled in red). Make it low slope or flat, or overlap two roofs for an L.';
+function refuseRoof(r) { markRoofBad(r.pts, false); toast(ROOF_INSIDE_MSG, 6000); requestRender(); }
 function convexPoly(P) {
   let sg = 0;
   for (let i = 0; i < P.length; i++) {
@@ -2014,10 +2023,13 @@ function finishRoof() {
     const real = doc.floors.filter((x) => !x.roof);
     const f = curFloor().roof ? real.reduce((a, b) => ((b.level || 0) > (a.level || 0) ? b : a), real[0]) : curFloor();
     const plate = (f.level || 0) + (f.height > 0 ? f.height : prefs.elevH || 108);
-    const el = { id: uid(), type: 'roof', pts: roofPts.slice(), plate, thick: prefs.roofThick ?? 10, overhang: prefs.roofOverhang ?? 12, pitch: prefs.roofPitch || 4, parapetH: 30, edges: roofPts.map(() => ({ kind: 'eave' })) };
+    let el = { id: uid(), type: 'roof', pts: roofPts.slice(), plate, thick: prefs.roofThick ?? 10, overhang: prefs.roofOverhang ?? 12, pitch: prefs.roofPitch || 4, parapetH: 30, edges: roofPts.map(() => ({ kind: 'eave' })) };
+    // (an outline with an inside corner can't be a hip roof: it starts as a low-slope one)
+    const inside = !convexPoly(el.pts);
+    if (inside) el = { ...shapeRoof(el, 'shed'), form: 'shed', pitch: Math.min(el.pitch, 0.25) };
     commit([...doc.elements, el]);
     roofPick = el.id;
-    toast('Roof added. Pick its type (hip, gable, low slope, flat) and its edges (overhang or parapet) above.', 5000);
+    toast(inside ? 'Roof added as low slope (it has an inside corner). Tap the edge it slopes down to, and set its edges (overhang or parapet) above.' : 'Roof added. Pick its type (hip, gable, low slope, flat) and its edges (overhang or parapet) above.', 6000);
   }
   roofPts = [];
   renderOptions(); requestRender();
@@ -3173,7 +3185,7 @@ function moveSelectDrag(wp, sp) {
     const n = out.pts.length, k = drag.h.idx, nb = [(k + n - 1) % n, (k + 1) % n].find((j) => dist(out.pts[j], q) * doc.view.scale < HANDLE_PX);
     drag.merge = nb != null && n > 3;
     if (drag.merge) out = polyRemove(out, k);
-    if (out.type === 'roof') markRoofBad(out.pts, true);
+    if (out.type === 'roof') { if (roofShapeOK(out)) roofBad = null; else markRoofBad(out.pts, true); }
     preview = els.map((x) => (x.id === out.id ? out : x));
     requestRender(); return;
   }
@@ -3272,9 +3284,9 @@ function endSelectDrag(cancelled) {
   preview = null;
   if (!cancelled && p && d.kind === 'rotate') { if (d.deg) commit(keepJoints(doc.elements, p, true)); return; }
   // (a roof dragged out of shape: say where, and leave it as it was)
-  const badRoof = !cancelled && p && d.kind === 'vertex' && d.poly ? p.find((x) => x.id === d.h.id && x.type === 'roof' && !convexPoly(x.pts)) : null;
+  const badRoof = !cancelled && p && d.kind === 'vertex' && d.poly ? p.find((x) => x.id === d.h.id && x.type === 'roof' && !roofShapeOK(x)) : null;
   if (d.poly) roofBad = null;
-  if (badRoof) { markRoofBad(badRoof.pts, false); toast('That makes the roof turn inward at the corner circled in red. A roof can\'t have inside corners: overlap two roofs for an L.', 6000); requestRender(); }
+  if (badRoof) refuseRoof(badRoof);
   else if (!cancelled && p && (d.kind === 'vertex' || d.moved)) commit(keepJoints(doc.elements, p, d.kind !== 'vertex'));
   else if (!cancelled && d.kind === 'move' && !d.moved && d.untap) {
     const g = d.untap.group;
@@ -5708,7 +5720,7 @@ function renderOptionsBar() {
           const nEave = edges.filter((x) => x.kind === 'eave').length;
           const form = roofForm(cur), mode = roofEdgeMode(cur);
           // 1. its type, for the whole roof
-          seg([['hip', 'Hip'], ['gable', 'Gable'], ['shed', 'Low slope'], ['flat', 'Flat'], ['custom', 'Custom']], () => form, (v) => setR(shapeRoof(cur, v)));
+          seg([['hip', 'Hip'], ['gable', 'Gable'], ['shed', 'Low slope'], ['flat', 'Flat'], ['custom', 'Custom']], () => form, (v) => { const r1 = shapeRoof(cur, v); if (!roofShapeOK(r1)) refuseRoof(r1); else setR(r1); });
           // 2. its edges: an overhang all round, or a parapet all round (its height above the roof's highest point)
           const askPH = () => { const a = prompt('Parapet height above the roof\'s highest point', formatInches(cur.parapetH ?? 30)); const h = a == null ? null : parseLength(a); return h > 0 ? h : null; };
           const base = form === 'custom' ? roofForm({ ...cur, form: null }) : form;
@@ -5746,7 +5758,7 @@ function renderOptionsBar() {
           label(roofMixed === cur.id && form !== 'custom' && (roofTapPar || !mixedTap) ? 'Tap an edge to give it a parapet or not (dotted: parapet; solid: overhang)' : form === 'shed' ? 'Tap the edge it slopes down to' : form === 'gable' ? 'Tap an edge to make it a gable end (or not)' : form === 'custom' ? 'Tap an edge to set it on its own: eave, gable or parapet' : 'Tap an edge to set it on its own (the roof becomes Custom)');
         }
       } else {
-        label('Tap the corners of a roof along the outside of its walls (a rectangle, or another shape with no inside corners). Overlap roofs for L and T shapes. Tap a roof to change it.');
+        label('Tap the corners of a roof along the outside of its walls. A low-slope or flat roof can be any shape; a hip or gable roof has no inside corners (overlap roofs for L and T shapes). Tap a roof to change it.');
       }
       break;
     }
