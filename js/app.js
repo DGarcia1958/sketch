@@ -2842,7 +2842,7 @@ function syncPicker(redrawWheel) {
   $('#cp-light-v').textContent = `${picker.l}%`; $('#cp-alpha-v').textContent = `${Math.round(picker.a * 100)}%`;
   $('#cp-sat-v').textContent = `${Math.round(picker.s)}%`;
   const col = `hsla(${Math.round(picker.h)},${Math.round(picker.s)}%,${picker.l}%,${picker.a})`;
-  $('#cp-preview').style.background = `linear-gradient(${col},${col}), #0d3264`; // shown over the blueprint blue
+  $('#cp-preview').style.background = `linear-gradient(${col},${col}), #0a2952`; // shown over the blueprint blue
 }
 (function setupPicker() {
   const c = $('#cp-wheel');
