@@ -529,6 +529,14 @@ export function pieceOutline(el) {
     for (let i = 0; i < 24; i++) { const a = (i / 24) * Math.PI * 2; pts.push([Math.cos(a) * el.w / 2, Math.sin(a) * el.d / 2]); }
   } else if (el.kind === 'sh-tri') {
     pts.push([0, -el.d / 2], [el.w / 2, el.d / 2], [-el.w / 2, el.d / 2]);
+  } else if (el.kind === 'showerneo') {
+    // (matches drawPiece: the open corner cut on the diagonal)
+    const x0 = -el.w / 2, y0 = -el.d / 2, x1 = el.w / 2, y1 = el.d / 2, r = Math.min(22, el.w * 0.58, el.d * 0.58);
+    pts.push([x0, y0], [x1, y0], [x1, y0 + r], [x0 + r, y1], [x0, y1]);
+  } else if (el.kind === 'sinkcorner') {
+    // (matches drawPiece: an L, its inside corner cut at 45 degrees)
+    const x0 = -el.w / 2, y0 = -el.d / 2, x1 = el.w / 2, y1 = el.d / 2, D = Math.min(22, el.w * 0.55, el.d * 0.55), c = 6;
+    pts.push([x0, y0], [x1, y0], [x1, y0 + D], [x0 + D + c, y0 + D], [x0 + D, y0 + D + c], [x0 + D, y1], [x0, y1]);
   } else {
     pts.push([-el.w / 2, -el.d / 2], [el.w / 2, -el.d / 2], [el.w / 2, el.d / 2], [-el.w / 2, el.d / 2]);
   }

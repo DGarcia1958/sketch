@@ -2248,7 +2248,7 @@ function dimTargets() {
       // The piece's true size (w × d): table top corners, not its chairs or rounded corners.
       const o = pieceOutline(e);
       edges.push([...o, o[0]]);
-      if (o.length <= 4) o.forEach((p) => corners.push(p));
+      if (o.length <= 8) o.forEach((p) => corners.push(p)); // (straight-sided shapes: every corner)
       else { corners.push(e.p); for (let i = 0; i < o.length; i += o.length / 4) corners.push(o[i]); } // round: centre + quadrants
     }
   }
