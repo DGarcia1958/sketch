@@ -397,7 +397,13 @@ function render() {
       ctx.setLineDash([]);
       // its corners: handles to drag
       ctx.fillStyle = COLORS.bg; ctx.lineWidth = 2 / v.scale;
-      for (const q of P) { ctx.beginPath(); ctx.arc(q[0], q[1], 6 / v.scale, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+      P.forEach((q, i) => { ctx.fillStyle = roofCorner && roofCorner.id === cur.id && roofCorner.idx === i ? COLORS.select : COLORS.bg; ctx.beginPath(); ctx.arc(q[0], q[1], 6 / v.scale, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); });
+      // and the middle of each edge: drag it out for a new corner
+      if (!roofDrag || !roofDrag.moving) {
+        ctx.fillStyle = COLORS.select; ctx.globalAlpha = 0.85;
+        P.forEach((a, i) => { const b = P[(i + 1) % P.length]; ctx.beginPath(); ctx.arc((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 3.5 / v.scale, 0, Math.PI * 2); ctx.fill(); });
+        ctx.globalAlpha = 1;
+      }
     }
     ctx.restore();
   }
@@ -1198,6 +1204,11 @@ canvas.addEventListener('pointerdown', (e) => {
         const r = doc.elements.find((x) => x.id === roofPick && x.type === 'roof');
         const k = r ? r.pts.findIndex((q) => { const s2 = toScreen(q); return Math.hypot(s2[0] - sx, s2[1] - sy) <= HANDLE_PX + 4; }) : -1;
         if (k >= 0) roofDrag = { id: r.id, idx: k, sp: [sx, sy], wp };
+        else if (r) {
+          // the middle of an edge: a new corner there, dragged out
+          const m = r.pts.findIndex((a, i) => { const b = r.pts[(i + 1) % r.pts.length], s2 = toScreen([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); return Math.hypot(s2[0] - sx, s2[1] - sy) <= HANDLE_PX; });
+          if (m >= 0) roofDrag = { id: r.id, idx: m + 1, ins: m, sp: [sx, sy], wp };
+        }
       }
       break;
     case 'area': {
@@ -1315,12 +1326,17 @@ function onPointerMove(e) {
       const [x2, y2] = localXY(ev);
       if (!roofDrag.moving && Math.hypot(x2 - roofDrag.sp[0], y2 - roofDrag.sp[1]) < 8) continue;
       roofDrag.moving = true;
-      const r0 = doc.elements.find((x) => x.id === roofDrag.id);
+      let r0 = doc.elements.find((x) => x.id === roofDrag.id);
       if (!r0) continue;
-      const q = roofCornerSnap(wp, r0);
-      roofDrag.d = [q[0] - r0.pts[roofDrag.idx][0], q[1] - r0.pts[roofDrag.idx][1]];
-      preview = doc.elements.map((x) => (x.id === roofDrag.id ? { ...x, pts: x.pts.map((p, i) => (i === roofDrag.idx ? q : p)) } : x));
-      { const r1 = { ...r0, pts: r0.pts.map((p, i) => (i === roofDrag.idx ? q : p)) }; if (roofShapeOK(r1)) roofBad = null; else markRoofBad(r1.pts, true); }
+      if (roofDrag.ins != null) r0 = polyInsert(r0, roofDrag.ins);
+      const q = roofCornerSnap(wp, r0), k = roofDrag.idx;
+      roofDrag.d = [q[0] - r0.pts[k][0], q[1] - r0.pts[k][1]];
+      let r1 = { ...r0, pts: r0.pts.map((p, i) => (i === k ? q : p)) };
+      // dropped on the corner next to it: that corner goes (three at least)
+      const n = r1.pts.length;
+      if (n > 3 && [(k + n - 1) % n, (k + 1) % n].some((j) => dist(r1.pts[j], q) * doc.view.scale < HANDLE_PX)) r1 = polyRemove(r1, k);
+      preview = doc.elements.map((x) => (x.id === roofDrag.id ? r1 : x));
+      if (roofShapeOK(r1)) roofBad = null; else markRoofBad(r1.pts, true);
     } else if (prefs.tool === 'area' && areaDrag) {
       const q = dimSnap(wp);
       const a0 = doc.elements.find((x) => x.id === areaDrag.id);
@@ -1439,11 +1455,12 @@ function endPointer(e, cancelled) {
           if (!cancelled && p) {
             const r1 = p.find((x) => x.id === rd.id);
             if (r1 && !roofShapeOK(r1)) refuseRoof(r1);
-            else { roofBad = null; commit(p); }
+            else { roofBad = null; roofCorner = null; commit(p); }
           }
           requestRender(); break;
         }
-        // (just a tap on a corner: as any tap)
+        // just a tap on a corner: pick it (to delete); on an edge's middle: as any tap
+        if (!cancelled && rd.ins == null) { roofCorner = roofCorner && roofCorner.id === rd.id && roofCorner.idx === rd.idx ? null : { id: rd.id, idx: rd.idx }; roofEdge = null; tapStart = null; renderOptions(); requestRender(); break; }
       }
       if (prefs.tool === 'area' && areaDrag) {
         areaDrag = null;
@@ -1877,6 +1894,7 @@ let roofPts = [];
 let roofPick = null; // id of the roof being set up
 let roofDrag = null; // dragging a corner of the picked roof { id, idx, sp, wp, moving, d }
 let roofEdge = null; // and the edge of it picked (its index), if any
+let roofCorner = null; // { id, idx }: a corner of it tapped (to delete)
 let roofMixed = null; // id of the roof whose edges are being set one by one (parapet or overhang)
 let roofTapPar = true; // with Mixed edges: a tap on an edge switches its parapet (else it sets the low side / gable end)
 function roofTap(wp) {
@@ -1910,8 +1928,8 @@ function roofTap(wp) {
     // a roof: pick it
     // (inside it, or on one of its edges)
     const hit = roofs.find((r) => roofGeometry(r).inside(wp)) || roofs.find((r) => { const e = roofGeometry(r).eave || []; return closestOnPolyline(wp, [...r.pts, r.pts[0]]).d < R || (e.length > 2 && closestOnPolyline(wp, [...e, e[0]]).d < R); });
-    if (hit) { if (hit.id !== roofPick) { roofMixed = roofEdgeMode(hit) === 'mixed' ? hit.id : null; roofTapPar = true; } roofPick = hit.id; roofEdge = null; renderOptions(); requestRender(); return; }
-    roofPick = null; roofEdge = null;
+    if (hit) { if (hit.id !== roofPick) { roofMixed = roofEdgeMode(hit) === 'mixed' ? hit.id : null; roofTapPar = true; } roofPick = hit.id; roofEdge = null; roofCorner = null; renderOptions(); requestRender(); return; }
+    roofPick = null; roofEdge = null; roofCorner = null;
   }
   const p = dimSnap(wp);
   if (roofPts.length >= 3 && dist(p, roofPts[0]) * doc.view.scale < 16) { finishRoof(); return; }
@@ -4912,7 +4930,7 @@ function setTool(t) {
   texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
   if (t !== 'export') { viewPick = null; curViewId = null; }
   if (t !== 'area') patioMode = false;
-  if (t !== 'roof') { roofPts = []; roofPick = null; roofEdge = null; roofMixed = null; roofDrag = null; }
+  if (t !== 'roof') { roofPts = []; roofPick = null; roofEdge = null; roofMixed = null; roofDrag = null; roofCorner = null; }
   if (t !== 'dim') { dimLast = null; dimMeasure = 'auto'; dimEdit = null; }
   document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
   snapMark = null;
@@ -5709,6 +5727,17 @@ function renderOptionsBar() {
         const done = button('Done', finishRoof, 'primary'); done.disabled = roofPts.length < 3;
         button('Undo corner', () => { roofPts.pop(); renderOptions(); requestRender(); });
         button('Cancel', () => { roofPts = []; renderOptions(); requestRender(); });
+      } else if (cur && roofCorner && roofCorner.id === cur.id && roofCorner.idx < cur.pts.length) {
+        // a corner picked
+        label(`Corner ${roofCorner.idx + 1} of ${cur.pts.length}`);
+        const del = button('Delete corner', () => {
+          const r1 = polyRemove(cur, roofCorner.idx);
+          if (!roofShapeOK(r1)) { refuseRoof(r1); return; }
+          roofCorner = null; commit(doc.elements.map((e) => (e.id === cur.id ? r1 : e))); renderOptions(); requestRender();
+        }, 'danger');
+        del.disabled = cur.pts.length <= 3;
+        button('Done', () => { roofCorner = null; renderOptions(); requestRender(); });
+        label(cur.pts.length <= 3 ? 'A roof keeps three corners at least' : 'Drag a corner to move it; drag the dot in the middle of an edge for a new corner');
       } else if (cur) {
         const setR = (patch) => { commit(doc.elements.map((e) => (e.id === cur.id ? { ...e, ...patch } : e))); renderOptions(); };
         const edges = cur.pts.map((_, k) => ({ ...((cur.edges || [])[k] || {}), kind: edgeKind((cur.edges || [])[k]) }));
