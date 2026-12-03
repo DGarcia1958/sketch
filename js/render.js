@@ -1172,14 +1172,23 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
     const m = patioMark(pa), lt = fmtLv(patioZ(pa, m) + planDatum), hs = 6, r = 3.5;
     levelTarget(ctx, m, lt, s);
     if (dr && !hideSlopes) {
-      const tw = measureText(lt, hs).w, x0 = m[0] + r * 1.7, u = dr.u, L = Math.min(Math.max(tw, 14), 10 / Math.max(Math.abs(u[1]), 0.01)), k = 2.2; // (short when it runs up or down the sheet)
-      const ay = Math.abs(u[1]) * L / 2, c = [x0 + Math.max(tw / 2, Math.abs(u[0]) * L / 2), m[1] + 0.5 + ay];
-      const a = [c[0] - (u[0] * L) / 2, c[1] - (u[1] * L) / 2], b = [c[0] + (u[0] * L) / 2, c[1] + (u[1] * L) / 2];
-      ctx.lineWidth = Math.min(1 / s, 0.5);
-      ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b);
-      ctx.moveTo(b[0] - u[0] * k - u[1] * k * 0.6, b[1] - u[1] * k + u[0] * k * 0.6); ctx.lineTo(...b); ctx.lineTo(b[0] - u[0] * k + u[1] * k * 0.6, b[1] - u[1] * k - u[0] * k * 0.6);
+      // the arrow runs on along the marker's cross line, to just past the end of the level and the slope
+      // note (under it); its head points down the slope: left or right, or, where the slope runs up or down
+      // the sheet, a short turn up or down at its end
+      const note = `SLOPES ${slopeTxt(pa.slope)}"/FT`, nh = hs * 0.85, u = dr.u, k = 2.6;
+      const a = m[0] + r * 1.5, b = m[0] + r * 1.7 + Math.max(measureText(lt, hs).w, measureText(note, nh).w) + (Math.abs(u[0]) >= Math.abs(u[1]) ? 2 : 4), y = m[1]; // (room for a turn down past the note)
+      const head = (p, d) => { ctx.moveTo(p[0] - d[0] * k - d[1] * k * 0.55, p[1] - d[1] * k + d[0] * k * 0.55); ctx.lineTo(...p); ctx.lineTo(p[0] - d[0] * k + d[1] * k * 0.55, p[1] - d[1] * k - d[0] * k * 0.55); };
+      // (the line a little bold; its head bolder)
+      ctx.lineCap = ctx.lineJoin = 'round';
+      let tip, dir;
+      ctx.lineWidth = Math.min(1.5 / s, 0.7);
+      ctx.beginPath(); ctx.moveTo(a, y); ctx.lineTo(b, y);
+      if (Math.abs(u[0]) >= Math.abs(u[1])) { tip = u[0] > 0 ? [b, y] : [a, y]; dir = [Math.sign(u[0]), 0]; }
+      else { dir = [0, Math.sign(u[1])]; tip = [b, y + dir[1] * 8]; ctx.lineTo(...tip); }
       ctx.stroke();
-      ctx.save(); ctx.translate(x0, c[1] + ay + 1.5); strokeText(ctx, `SLOPES ${slopeTxt(pa.slope)}"/FT`, { h: hs * 0.85 }); ctx.restore();
+      ctx.lineWidth = Math.min(2.8 / s, 1.3);
+      ctx.beginPath(); head(tip, dir); ctx.stroke();
+      ctx.save(); ctx.translate(m[0] + r * 1.7, y + 1.8); strokeText(ctx, note, { h: nh }); ctx.restore();
     }
     ctx.restore();
   }
