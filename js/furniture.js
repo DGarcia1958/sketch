@@ -360,12 +360,12 @@ export function drawPiece(ctx, kind, w, d) {
       break;
     case 'showerneo': {
       // neo-angle corner shower: walls at the back and left; glass returns on the other two
-      // sides and a short diagonal front across the open corner, nearly all door, swinging out
+      // sides and a short diagonal front across the open corner, all door, swinging out
       const x1 = x0 + w, y1 = y0 + d, r = Math.min(22, w * 0.58, d * 0.58); // 1'10" straight returns off each wall
       const P = [x1, y0 + r], Q = [x0 + r, y1];
       ctx.moveTo(x0, y0); ctx.lineTo(x1, y0); ctx.lineTo(...P); ctx.lineTo(...Q); ctx.lineTo(x0, y1); ctx.closePath();
       const L = Math.hypot(Q[0] - P[0], Q[1] - P[1]), u = [(Q[0] - P[0]) / L, (Q[1] - P[1]) / L], n = [u[1], -u[0]];
-      const dw = Math.min(24, L * 0.8), M = [(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2];
+      const dw = L, M = [(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2];
       const H = [M[0] - (u[0] * dw) / 2, M[1] - (u[1] * dw) / 2], E = [M[0] + (u[0] * dw) / 2, M[1] + (u[1] * dw) / 2];
       fine(ctx, () => {
         const g = 1.5; // glass, just inside the curb
