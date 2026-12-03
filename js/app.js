@@ -986,6 +986,7 @@ function hitCandidates(p, tolPx = 10) {
   for (const el of doc.elements) {
     let d;
     if (el.type === 'spot' && prefs.showSpots === false) continue; // (hidden)
+    if (el.type === 'fill' && prefs.tool === 'select') continue; // (fills: the bottom layer, picked with the Fill tool; a box still takes them along)
     if (el.type === 'elev' && el.ref && (el.refLock || prefs.showRefs === false)) continue; // (a locked reference: never picked)
     if (el.type === 'area') {
       // Areas are edited in the Area tool; Select can only pick a note shown on the drawing.
