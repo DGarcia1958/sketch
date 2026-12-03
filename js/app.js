@@ -2588,7 +2588,7 @@ function showChooser(op) {
     const b = document.createElement('button'); b.className = 'btn' + (primary ? ' primary' : ''); b.textContent = text;
     b.addEventListener('click', () => {
       hideChooser();
-      if (kind === 'door') { askHanding({ wallId: op.wallId, s0: op.s0, s1: op.s1 }); return; }
+      if (kind === 'door' || kind === 'pair' || kind === 'bifold') { askHanding({ wallId: op.wallId, s0: op.s0, s1: op.s1, ...(kind !== 'door' ? { dtype: kind } : {}) }); return; }
       if (kind === 'gap') {
         const next = cutOpening(doc.elements, op);
         if (next) commit(next); else toast('Couldn\'t open the wall there');
@@ -2599,7 +2599,8 @@ function showChooser(op) {
     });
     row.append(b);
   };
-  make('door', 'Door', true); make('window', 'Window'); make('gap', 'Opening');
+  make('door', 'Door', true); make('pair', 'Double door'); make('bifold', 'Bifold');
+  make('window', 'Window'); make('gap', 'Opening');
   const row2 = document.createElement('div'); row2.className = 'row';
   const widthBtn = document.createElement('button'); widthBtn.className = 'btn'; widthBtn.textContent = 'Set width…';
   widthBtn.addEventListener('click', () => {
@@ -2625,7 +2626,8 @@ $('#chooser').addEventListener('pointerdown', (e) => e.stopPropagation());
 function askHanding(op) {
   pendingDoor = op;
   const banner = $('#banner');
-  banner.innerHTML = '<span>Tap where the door swings: on the side it opens into, near the hinge</span>';
+  const both = op.dtype === 'pair' || (op.dtype === 'bifold' && Math.abs(op.s1 - op.s0) > 36);
+  banner.innerHTML = `<span>${both ? 'Tap the side the doors open into' : 'Tap where the door swings: on the side it opens into, near the hinge'}</span>`;
   const cancel = document.createElement('button');
   cancel.className = 'btn'; cancel.textContent = 'Cancel';
   cancel.addEventListener('click', () => { pendingDoor = null; banner.hidden = true; requestRender(); });
@@ -2646,7 +2648,7 @@ function applyHanding(p) {
     commit(doc.elements.map((e) => (e.id === op.id ? { ...e, kind: 'door', flipH, flipS } : e)));
     renderOptions();
   } else {
-    commit([...doc.elements, { id: uid(), type: 'opening', wallId: op.wallId, s0: op.s0, s1: op.s1, kind: 'door', flipH, flipS }]);
+    commit([...doc.elements, { id: uid(), type: 'opening', wallId: op.wallId, s0: op.s0, s1: op.s1, kind: 'door', flipH, flipS, ...(op.dtype ? { dtype: op.dtype } : {}) }]);
   }
 }
 
@@ -5706,7 +5708,7 @@ function renderOptionsBar() {
           const win = op.kind === 'window', W0 = Math.abs(op.s1 - op.s0);
           const ask = (q, cur, fn) => { const a = prompt(q, formatInches(cur)); const n = a == null ? null : parseLength(a); if (n && n > 0) fn(n); };
           label(win ? 'Window' : 'Door');
-          seg(Object.entries(win ? WINDOW_STYLES : DOOR_STYLES), () => op.estyle || (win ? 'fixed' : 'flush'), (v) => setOpening(e, op.id, { estyle: v }));
+          seg(Object.entries(win ? WINDOW_STYLES : DOOR_STYLES), () => op.estyle || (win ? 'fixed' : op.dtype === 'pair' ? 'pair' : op.dtype === 'bifold' ? 'bifold' : 'flush'), (v) => setOpening(e, op.id, { estyle: v }));
           button(`Width ${formatInches(W0)}…`, () => ask('Width', W0, (n) => setOpening(e, op.id, { s0: Math.min(op.s0, op.s1), s1: Math.min(op.s0, op.s1) + n })));
           if (win) {
             const sl = op.sill ?? 36, hd = op.head ?? 84;
@@ -5867,8 +5869,10 @@ function renderOptionsBar() {
           selection.clear(); commit(next); renderOptions();
         });
         if (op.kind === 'door') {
-          button('Set handing…', () => askHanding({ id: op.id, wallId: op.wallId, s0: op.s0, s1: op.s1 }), 'primary');
-          button('Flip hinge', () => updateSelected((e) => ({ ...e, flipH: !e.flipH })));
+          seg([['single', 'Single'], ['pair', 'Double'], ['bifold', 'Bifold']], () => op.dtype || 'single', (v) => { updateSelected((e) => { const { dtype, ...rest } = e; return v === 'single' ? rest : { ...rest, dtype: v }; }); renderOptions(); });
+          const both = op.dtype === 'pair' || (op.dtype === 'bifold' && Math.abs(op.s1 - op.s0) > 36);
+          button('Set handing…', () => askHanding({ id: op.id, wallId: op.wallId, s0: op.s0, s1: op.s1, dtype: op.dtype }), 'primary');
+          if (!both) button('Flip hinge', () => updateSelected((e) => ({ ...e, flipH: !e.flipH })));
           button('Flip swing', () => updateSelected((e) => ({ ...e, flipS: !e.flipS })));
         }
         if (op.kind === 'window') {

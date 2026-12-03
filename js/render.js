@@ -983,19 +983,40 @@ function drawOpenings(ctx, elements, byId, s, inkFor, wallLw = 2.4 / s) {
       ctx.restore();
     } else if (op.kind === 'door') {
       const sg = op.flipS ? -1 : 1;
-      const hinge = op.flipH ? g.b : g.a, latch = op.flipH ? g.a : g.b;
-      const H = add(hinge, mul(g.n, h * sg));
-      const Lp = add(latch, mul(g.n, h * sg));
-      const leafEnd = add(H, mul(g.n, sg * g.width));
-      ctx.lineWidth = 2 / s;
-      ctx.beginPath(); ctx.moveTo(...H); ctx.lineTo(...leafEnd); ctx.stroke();
-      const a1 = Math.atan2(leafEnd[1] - H[1], leafEnd[0] - H[0]);
-      const a2 = Math.atan2(Lp[1] - H[1], Lp[0] - H[0]);
-      let diff = a2 - a1;
-      while (diff > Math.PI) diff -= 2 * Math.PI;
-      while (diff <= -Math.PI) diff += 2 * Math.PI;
-      ctx.lineWidth = 1 / s;
-      ctx.beginPath(); ctx.arc(H[0], H[1], g.width, a1, a1 + diff, diff < 0); ctx.stroke();
+      if (op.dtype === 'bifold') {
+        // bifold: panels shown partly folded, a V of two panels off the jamb (one V, or one off
+        // each jamb when the opening is wider than 3')
+        const pairs = g.width > 36 ? [[g.a, g.dir], [g.b, mul(g.dir, -1)]] : [op.flipH ? [g.b, mul(g.dir, -1)] : [g.a, g.dir]];
+        const p = g.width / (2 * pairs.length), th = (40 * Math.PI) / 180; // panel length; fold angle off the wall
+        ctx.lineWidth = 2 / s;
+        ctx.beginPath();
+        for (const [J, u] of pairs) {
+          const J0 = add(J, mul(g.n, h * sg));
+          const apex = add(J0, add(mul(u, p * Math.cos(th)), mul(g.n, sg * p * Math.sin(th))));
+          const tip = add(J0, mul(u, 2 * p * Math.cos(th)));
+          ctx.moveTo(...J0); ctx.lineTo(...apex); ctx.lineTo(...tip);
+        }
+        ctx.stroke();
+        continue;
+      }
+      // a single door swings from one jamb; a pair, one leaf from each jamb, meeting in the middle
+      const leaves = op.dtype === 'pair'
+        ? [[g.a, g.b, g.width / 2], [g.b, g.a, g.width / 2]]
+        : [[op.flipH ? g.b : g.a, op.flipH ? g.a : g.b, g.width]];
+      for (const [hinge, latch, lw] of leaves) {
+        const H = add(hinge, mul(g.n, h * sg));
+        const Lq = add(latch, mul(g.n, h * sg)), Lp = add(H, mul(sub(Lq, H), lw / g.width));
+        const leafEnd = add(H, mul(g.n, sg * lw));
+        ctx.lineWidth = 2 / s;
+        ctx.beginPath(); ctx.moveTo(...H); ctx.lineTo(...leafEnd); ctx.stroke();
+        const a1 = Math.atan2(leafEnd[1] - H[1], leafEnd[0] - H[0]);
+        const a2 = Math.atan2(Lp[1] - H[1], Lp[0] - H[0]);
+        let diff = a2 - a1;
+        while (diff > Math.PI) diff -= 2 * Math.PI;
+        while (diff <= -Math.PI) diff += 2 * Math.PI;
+        ctx.lineWidth = 1 / s;
+        ctx.beginPath(); ctx.arc(H[0], H[1], lw, a1, a1 + diff, diff < 0); ctx.stroke();
+      }
     }
   }
   ctx.restore();

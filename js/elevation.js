@@ -581,7 +581,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
       const head = op.head ?? DOOR_HEAD;
       if (!whole) { for (const { x0, x1 } of parts) line([[x0, fb], [x0, fb + head], [x1, fb + head], [x1, fb]], 'medium', `D:${op.id}:${rk(x0)}`, { cls: 'frame' }); continue; }
       out.push({ k: 'door', key: `D:${op.id}`, opId: op.id, x0: xa, x1: xb, sill: fb, head: fb + head });
-      put(doorShape(op.estyle || 'flush', g.width, head, !op.flipH), fb, `D:${op.id}`);
+      put(doorShape(op.estyle || (op.dtype === 'pair' ? 'pair' : op.dtype === 'bifold' ? 'bifold' : 'flush'), g.width, head, !op.flipH), fb, `D:${op.id}`);
       continue;
     }
     // Windows: frame, then the glass as panes between the frame and the mullions (kept on the

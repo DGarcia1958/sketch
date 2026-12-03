@@ -258,9 +258,14 @@ export function hitDistance(el, p, byId) {
     // Include the door swing area.
     if (el.kind === 'door') {
       // (the quarter circle the leaf sweeps: in front of the wall, between hinge and latch)
-      const hinge = el.flipH ? g.b : g.a, latch = el.flipH ? g.a : g.b;
-      const along = (p[0] - hinge[0]) * (latch[0] - hinge[0]) + (p[1] - hinge[1]) * (latch[1] - hinge[1]);
-      if (dist(p, hinge) <= g.width && sideOf(p, g, el) > 0 && along >= 0) return 0;
+      // (a pair or bifold: half the width from each jamb)
+      const two = el.dtype === 'pair' || (el.dtype === 'bifold' && g.width > 36);
+      const ends = two ? [[g.a, g.b], [g.b, g.a]] : [el.flipH ? [g.b, g.a] : [g.a, g.b]];
+      const r = two ? g.width / 2 : el.dtype === 'bifold' ? g.width * 0.7 : g.width;
+      for (const [hinge, latch] of ends) {
+        const along = (p[0] - hinge[0]) * (latch[0] - hinge[0]) + (p[1] - hinge[1]) * (latch[1] - hinge[1]);
+        if (dist(p, hinge) <= r && sideOf(p, g, el) > 0 && along >= 0) return 0;
+      }
     }
     return Math.max(0, d - g.thick / 2);
   }
