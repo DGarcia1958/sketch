@@ -22,7 +22,7 @@ const GLASS_SET_BACK = 2.5; // glass behind the face of the frame (frames sit fl
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
 const segDist = (p, a, b) => { const v = [b[0] - a[0], b[1] - a[1]], L2 = v[0] * v[0] + v[1] * v[1] || 1, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * v[0] + (p[1] - a[1]) * v[1]) / L2)); return Math.hypot(p[0] - a[0] - v[0] * t, p[1] - a[1] - v[1] * t); };
-const fmt = (inches) => { const neg = inches < -0.25, q = Math.round(Math.abs(inches)), ft = Math.floor(q / 12); return `${neg ? '-' : ''}${ft}'-${q - ft * 12}"`; };
+const fmtIn = (inches) => { const neg = inches < -0.25, q = Math.round(Math.abs(inches)), ft = Math.floor(q / 12); return `${neg ? '-' : ''}${ft}'-${q - ft * 12}"`; };
 // Whether p is inside the polygon pts.
 const inPoly = (p, pts) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const a = pts[i], b = pts[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
 // Ground level at a plan point: smooth between the spot elevations (each weighted by how near it
@@ -62,15 +62,15 @@ export function compass(d, northDeg) {
 export function elevFrame(d) { return { r: [d[1], -d[0]] }; }
 
 // Where the four elevations go around the plan: { d, O, ex, ey } for each view, the roof toward the plan.
-export function elevationPlacements(elements, wall, p, H, centerOf = wallCenter) {
+export function elevationPlacements(elements, wall, p, H, centerOf = wallCenter, datum = 0) {
   const walls = elements.filter((e) => e.type === 'wall');
   // how tall it gets: the walls, or the highest roof or parapet
   let tall = H;
   for (const r of elements) if (r.type === 'roof' && r.pts && r.pts.length >= 3) {
     const g = roofGeometry(r);
-    for (const q of g.eave) tall = Math.max(tall, g.zAt(q));
-    for (const q of g.parapets) tall = Math.max(tall, q.top);
-    for (const f of g.facets) for (const q of f.poly) tall = Math.max(tall, f.plane.z(q));
+    for (const q of g.eave) tall = Math.max(tall, g.zAt(q) - datum);
+    for (const q of g.parapets) tall = Math.max(tall, q.top - datum);
+    for (const f of g.facets) for (const q of f.poly) tall = Math.max(tall, f.plane.z(q) - datum);
   }
   // what the plan reaches out to: walls, roofs, patios and decks; and its ground spots, dimensions,
   // notes and symbols, but only those near the building (not, say, an old detached elevation's notes)
@@ -120,10 +120,14 @@ export const DEFAULT_LOOK = {
 // elements is a single floor at 0 on flat ground.
 export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter, look = DEFAULT_LOOK, site = null, opts = {}) {
   look = { ...DEFAULT_LOOK, ...look };
-  const floors = site && site.floors && site.floors.length ? site.floors : [{ id: 'f1', name: 'Main', level: 0, height: null, elements }];
-  const spots = (site && site.spots) || [];
-  const roofs = ((site && site.roofs) || []).filter((r) => r.pts && r.pts.length >= 3);
-  const patios = ((site && site.patios) || []).filter((r) => r.pts && r.pts.length >= 3);
+  // Heights are worked out from the main floor (at 0 here) whatever level it's given (a 100'-0" datum,
+  // say): every level, ground spot, roof plate and patio is taken relative to it, and the notes add it back.
+  const datum = (site && site.floors && site.floors.length && site.floors[0].level) || 0;
+  const floors = site && site.floors && site.floors.length ? site.floors.map((f) => (datum ? { ...f, level: (f.level || 0) - datum } : f)) : [{ id: 'f1', name: 'Main', level: 0, height: null, elements }];
+  const spots = ((site && site.spots) || []).map((s) => (datum ? { ...s, z: (s.z || 0) - datum } : s));
+  const roofs = ((site && site.roofs) || []).filter((r) => r.pts && r.pts.length >= 3).map((r) => (datum ? { ...r, plate: (r.plate ?? 108) - datum } : r));
+  const patios = ((site && site.patios) || []).filter((r) => r.pts && r.pts.length >= 3).map((r) => (datum ? { ...r, level: (r.level || 0) - datum } : r));
+  const fmt = (n) => fmtIn(n + datum);
   const slabs = patios.filter((p) => p.kind !== 'deck'); // (on the ground: walls stand on them; decks stand clear)
   elements = floors.flatMap((f) => f.elements);
   const floorOfId = new Map();

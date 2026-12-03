@@ -4340,7 +4340,7 @@ function elevationsFrom(wp) {
   }
   // only the sides that don't have one yet: a live elevation looking that way, or a detached one
   // (its title note, "SOUTH ELEVATION" say, still on the drawing)
-  const all = elevationPlacements(doc.elements, best.w, wp, H, idealCenter);
+  const all = elevationPlacements(doc.elements, best.w, wp, H, idealCenter, (doc.floors.find((x) => !x.roof) || {}).level || 0);
   if (!all.length) { toast('No walls to project'); renderOptions(); return; }
   const north = northOf(doc);
   const lives = doc.elements.filter((x) => x.type === 'elev' && !x.ref && (!x.planId || x.planId === doc.id));
