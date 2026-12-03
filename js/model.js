@@ -276,6 +276,7 @@ export function hitDistance(el, p, byId) {
   if (el.type === 'area') return pointInPolygon(p, el.pts) ? 0 : closestOnPolyline(p, [...el.pts, el.pts[0]]).d;
   if (el.type === 'zone' || el.type === 'roof' || el.type === 'patio') return closestOnPolyline(p, [...el.pts, el.pts[0]]).d; // (by its outline)
   if (el.type === 'scalebar') { const g = scaleBarGeom(el); return p[0] >= el.p[0] && p[0] <= el.p[0] + g.w && p[1] >= el.p[1] + g.y0 && p[1] <= el.p[1] + g.y1 ? 0 : Infinity; }
+  if (el.type === 'flmark' && p[0] >= el.p[0] && p[0] <= el.p[0] + 50 && p[1] >= el.p[1] - 10 && p[1] <= el.p[1] + 4) return 0; // (its FF note)
   if (el.type === 'spot' || el.type === 'flmark') return Math.max(0, dist(p, el.p) - 6);
   return Infinity;
 }

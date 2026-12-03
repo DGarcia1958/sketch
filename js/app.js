@@ -993,7 +993,7 @@ function hitCandidates(p, tolPx = 10) {
     if (d > tol) continue;
     let pr = PRIORITY[el.type] ?? 3;
     // a tap right on a ground spot's marker picks the spot, even over a door or window there
-    if ((el.type === 'spot' || el.type === 'flmark') && dist(p, el.p) * doc.view.scale <= 14) pr = -1;
+    if ((el.type === 'spot' || el.type === 'flmark') && (dist(p, el.p) * doc.view.scale <= 14 || (el.type === 'flmark' && d === 0))) pr = -1;
     if (el.type === 'opening') {
       // a tap only in a door's swing (not on the door itself) gives way to walls and lines there
       const w = byId.get(el.wallId), g = w && openingGeom(el, w);
@@ -2990,7 +2990,8 @@ function startSelectDrag(wp, sp) {
   // floor fill, a wall under a note…), round and round
   const cands = hitCandidates(wp);
   let hit = cands[0] || null, cycleTo = null;
-  if (!selectMore && selection.size === 1 && cands.length > 1) {
+  // (a floor fill is the bottom layer: with one selected, a tap on anything over it picks that thing)
+  if (!selectMore && selection.size === 1 && cands.length > 1 && !(cands.find((c) => selection.has(c.id)) || {}).type?.startsWith('fill')) {
     const k = cands.findIndex((c) => selection.has(c.id));
     if (k >= 0) { hit = cands[k]; cycleTo = cands[(k + 1) % cands.length]; }
   }
