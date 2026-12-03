@@ -1130,7 +1130,7 @@ canvas.addEventListener('pointerdown', (e) => {
         const onTag = sheetCallouts().reverse().find((c) => hosts.some((H) => { if (c.id === H.id || c.R >= H.R) return false; const g = calloutGeom(H, c); return inRect(wp, paperRectOnSheet({ x: g.tc[0] - g.r, y: g.tc[1] - g.r, w: 2 * g.r, h: 2 * g.r }, L0)); }));
         if (onTag) { if (vs.some((v) => v.id === onTag.id) && curViewId !== onTag.id) { curViewId = onTag.id; renderOptions(); } drag = { kind: 'viewTag', id: onTag.id, start: wp, d0: onTag.tagd || TAG_OFF, R: L0.R }; requestRender(); break; }
         // a view's title drags on its own
-        const onTitle = [...vs].reverse().find((v) => v.title && inRect(wp, paperRectOnSheet(viewTitleBox(v), L0)));
+        const onTitle = titledViews(curSheet()).reverse().find((v) => v.title && inRect(wp, paperRectOnSheet(viewTitleBox(v), L0)));
         if (onTitle) { if (curViewId !== onTitle.id) { curViewId = onTitle.id; renderOptions(); } drag = { kind: 'viewTitle', id: onTitle.id, start: wp, dx0: onTitle.tdx || 0, dy0: onTitle.tdy || 0, R: L0.R }; requestRender(); break; }
         const onBox = [...vs].reverse().find((v) => inRect(wp, viewRectOnSheet(v, L0)));
         if (onBox) { if (curViewId !== onBox.id) { curViewId = onBox.id; renderOptions(); } drag = { kind: 'viewMove', id: onBox.id, start: wp, x0: onBox.x, y0: onBox.y, R: L0.R }; requestRender(); break; }
@@ -1252,7 +1252,7 @@ function onPointerMove(e) {
       if (v) {
         let tdx = Math.round((drag.dx0 + (wp[0] - drag.start[0]) / drag.R) / q) * q, tdy = Math.round((drag.dy0 + (wp[1] - drag.start[1]) / drag.R) / q) * q;
         // (kept inside the drawing window)
-        const W0 = exportLayout().win, t = viewTitleBox({ ...v, tdx, tdy });
+        const W0 = exportLayout().win, t = viewTitleBox({ ...titledViews(curSheet()).find((x) => x.id === v.id), tdx, tdy });
         tdx += Math.max(0, W0.x - t.x) - Math.max(0, t.x + t.w - (W0.x + W0.w));
         tdy += Math.max(0, W0.y - t.y) - Math.max(0, t.y + t.h - (W0.y + W0.h));
         setView(drag.id, { tdx, tdy });
@@ -4990,6 +4990,24 @@ function setView(id, patch) {
 }
 // A view's detail number: its own, or its place among the sheet's views
 function numberedViews(S) { return (S.views || []).map((v, i) => ({ ...v, num: v.num || String(i + 1) })); }
+// Views called out somewhere: a detail whose bubble shows on a drawing at a smaller scale (a sheet's
+// window or another view). Only these get the numbered circle by their title; a floor plan or an
+// elevation, called out nowhere, doesn't.
+function calledOutIds() {
+  const ss = sheetsOf(), hosts = [], out = new Set();
+  for (const S of ss) {
+    if (!viewsOnly(S)) { const L = exportLayout(S); hosts.push({ id: null, R: L.R, r: L.frame }); }
+    for (const v of S.views || []) hosts.push({ id: v.id, R: viewBox(v).R, r: v.src });
+  }
+  for (const S of ss) for (const v of S.views || []) {
+    if (v.bubble === false) continue;
+    const R = viewBox(v).R, a = v.src;
+    if (hosts.some((h) => h.id !== v.id && R < h.R && a.x0 < h.r.x1 && a.x1 > h.r.x0 && a.y0 < h.r.y1 && a.y1 > h.r.y0)) out.add(v.id);
+  }
+  return out;
+}
+// a sheet's views as their titles draw: numbered, and circled if called out
+function titledViews(S) { const co = calledOutIds(); return numberedViews(S).map((v) => ({ ...v, circle: co.has(v.id) })); }
 // every view's bubble, for the plan on whichever sheet shows its area
 function sheetCallouts() {
   return sheetsOf().flatMap((S) => numberedViews(S).filter((v) => v.bubble !== false).map((v) => ({ id: v.id, src: v.src, num: v.num, sheetNo: S.number, tagd: v.tagd, R: viewBox(v).R })));
@@ -5124,7 +5142,7 @@ function exportLayout(s = curSheet()) {
 // What goes in a sheet's title block.
 // (a sheet of views has no fitted window: its scale only sets its line weights and text sizes)
 const sheetScale = (s) => (viewsOnly(s) && s.scale === 'fit' ? '1/8' : s.scale);
-const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: sheetScale(s), roofView: sheetRoofView(s), name: doc.name, title_text: s.title || (s.title2 ? '' : doc.name), title2: s.title2 || '', sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, views: numberedViews(s), callouts: sheetCallouts(), noMain: viewsOnly(s), north: doc.north });
+const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: sheetScale(s), roofView: sheetRoofView(s), name: doc.name, title_text: s.title || (s.title2 ? '' : doc.name), title2: s.title2 || '', sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, views: titledViews(s), callouts: sheetCallouts(), noMain: viewsOnly(s), north: doc.north });
 // A new sheet like the current one, placed just to its right.
 function addSheet() {
   const s = curSheet(), L = exportLayout(s), w = sheetRect(L).w + 24; // the next sheet, 2' along

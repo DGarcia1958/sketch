@@ -174,13 +174,13 @@ function viewTitleParts(v) {
 export function viewTitleBox(v) {
   const q = viewTitleParts(v);
   const x = q.b.x + (v.tdx || 0), y = q.b.y + q.b.h + VT.gap + (v.tdy || 0);
-  const ci = v.num ? 2 * VC.r + VC.gap : 0; // (room for the circle)
+  const ci = v.num && v.circle ? 2 * VC.r + VC.gap : 0; // (room for the circle)
   return { x, y, w: ci + Math.max(q.tw, q.bx + q.L + 0.05), h: VT.th + VT.rule + VT.bar + VT.bh + VT.nh * 1.6, ci };
 }
 function viewTitle(ctx, v, L, opts) {
   const q = viewTitleParts(v), tb = viewTitleBox(v), y = tb.y, x = tb.x + tb.ci;
   // the detail number in a circle, to the left, centred up and down on the title
-  if (v.num) {
+  if (v.num && v.circle) {
     const cx = tb.x + VC.r, cy = y + tb.h / 2;
     ctx.lineWidth = (LINE_WEIGHTS.medium / 96) * lineFactor(L.R, opts.lines);
     ctx.beginPath(); ctx.arc(cx, cy, VC.r, 0, Math.PI * 2); ctx.stroke();
