@@ -2,7 +2,7 @@
 // A page is laid out in inches: a margin, the drawing window, and an optional
 // title block strip along the bottom. The drawing is rendered into the window at
 // the chosen architectural scale (or fitted), then saved as PNG or PDF, or printed.
-import { COLORS, drawGrid, drawElements } from './render.js';
+import { COLORS, drawGrid, drawElements, LINE_WEIGHTS } from './render.js';
 import { strokeText, measureText } from './font.js';
 
 export const PAPERS = {
@@ -138,7 +138,7 @@ export function drawPageDecor(ctx, L, opts) {
   ctx.lineWidth = 0.02;
   ctx.strokeRect(MARGIN, MARGIN, L.pw - 2 * MARGIN, L.ph - 2 * MARGIN);
   if (opts.title) titleBlock(ctx, L, opts, ink);
-  for (const v of opts.views || []) if (v.title) viewTitle(ctx, v);
+  for (const v of opts.views || []) if (v.title) viewTitle(ctx, v, L, opts);
   ctx.restore();
 }
 
@@ -151,28 +151,42 @@ function text(ctx, str, x, y, h, bold, align = 'left') {
   return w;
 }
 
-// Under a view: its title (as an 18" note prints at 1/8" = 1'-0": the size and weight of the plan's
-// own title), underlined, with its scale and a scale bar beneath, like the plan's scale bar.
-export const VIEW_TITLE_H = 0.58;
+// Under a view: its title, in the style of the plan's own: an 18" note as it prints at
+// 1/8" = 1'-0", a Heavy line under it, then its scale and a scale bar. It sits just under the
+// view unless dragged elsewhere (tdx, tdy: paper inches from there).
+export const VIEW_TITLE_H = 0.6;
 const VIEW_NICE_FT = [1, 2, 4, 5, 8, 10, 16, 20, 25, 32, 40, 50, 64, 80, 100, 160, 200];
-function viewTitle(ctx, v) {
-  const b = viewBox(v), x = b.x, y = b.y + b.h + 0.12;
-  const t = v.title.toUpperCase(), th = 18 / 96;
-  const w = text(ctx, t, x, y, th, false);
-  ctx.lineWidth = 0.012;
-  ctx.beginPath(); ctx.moveTo(x, y + th + 0.06); ctx.lineTo(x + w, y + th + 0.06); ctx.stroke();
-  // the scale, in words, then the bar (sizes as the scale bar's, on paper)
-  const label = `SCALE: ${SCALES[v.scale].label}`, lh = 0.07, bh = 0.045, nh = 0.055;
+const VT = { th: 18 / 96, gap: 0.12, rule: 11 / 96, bar: 9 / 96, lh: 0.07, bh: 0.045, nh: 0.055 };
+function viewTitleParts(v) {
+  const b = viewBox(v), t = v.title.toUpperCase();
+  const label = `SCALE: ${SCALES[v.scale].label}`;
   const ft = VIEW_NICE_FT.find((f) => (f * 12) / b.R >= 0.9) || 200, L = (ft * 12) / b.R;
-  const by = y + th + 0.16, bx = x + measureText(label, lh).w + 0.12;
-  text(ctx, label, x, by + bh / 2 - lh / 2, lh, false);
+  const tw = measureText(t, VT.th).w, bx = measureText(label, VT.lh).w + 0.12;
+  return { b, t, label, ft, L, tw, bx };
+}
+// where a view's title sits on the paper, and its size
+export function viewTitleBox(v) {
+  const q = viewTitleParts(v);
+  const x = q.b.x + (v.tdx || 0), y = q.b.y + q.b.h + VT.gap + (v.tdy || 0);
+  return { x, y, w: Math.max(q.tw, q.bx + q.L + 0.05), h: VT.th + VT.rule + VT.bar + VT.bh + VT.nh * 1.6 };
+}
+function viewTitle(ctx, v, L, opts) {
+  const q = viewTitleParts(v), { x, y } = viewTitleBox(v);
+  text(ctx, q.t, x, y, VT.th, false);
+  // the rule: a Heavy line, as it prints at this sheet's scale and Lines choice
+  ctx.lineWidth = (LINE_WEIGHTS.heavy / 96) * lineFactor(L.R, opts.lines); ctx.lineCap = 'butt';
+  const ry = y + VT.th + VT.rule;
+  ctx.beginPath(); ctx.moveTo(x, ry); ctx.lineTo(x + Math.max(q.tw, q.bx + q.L), ry); ctx.stroke();
+  // the scale, in words, then the bar (sizes as the scale bar's, on paper)
+  const by = ry + VT.bar, bx = x + q.bx;
+  text(ctx, q.label, x, by + VT.bh / 2 - VT.lh / 2, VT.lh, false);
   ctx.lineWidth = 0.008;
   for (let k = 0; k < 4; k++) {
-    ctx.beginPath(); ctx.rect(bx + (L * k) / 4, by, L / 4, bh);
+    ctx.beginPath(); ctx.rect(bx + (q.L * k) / 4, by, q.L / 4, VT.bh);
     if (k % 2 === 0) ctx.fill();
     ctx.stroke();
   }
-  for (const [s2, at] of [['0', bx], [`${ft / 2}'`, bx + L / 2], [`${ft}'`, bx + L]]) text(ctx, s2, at, by + bh + nh * 0.4, nh, false, 'center');
+  for (const [s2, at] of [['0', bx], [`${q.ft / 2}'`, bx + q.L / 2], [`${q.ft}'`, bx + q.L]]) text(ctx, s2, at, by + VT.bh + VT.nh * 0.4, VT.nh, false, 'center');
 }
 
 function titleBlock(ctx, L, opts, ink) {

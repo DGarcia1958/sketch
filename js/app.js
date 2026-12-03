@@ -14,7 +14,7 @@ import { roofGeometry, edgeKind, roofPlanLines } from './roof.js';
 import { defaultLowEdge, patioLowZ, patioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
 import { WINDOW_STYLES, DOOR_STYLES, mullionAlong } from './estyles.js';
 import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
-import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox } from './export.js';
+import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox, viewTitleBox } from './export.js';
 import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
 import { saveDrawing, getDrawing, deleteDrawing, listDrawings, requestPersistence } from './store.js';
@@ -1123,6 +1123,9 @@ canvas.addEventListener('pointerdown', (e) => {
       if (viewPick) { drag = { kind: 'viewPick', start: wp, cur: wp }; break; }
       // a view: its box on the sheet moves it on the paper; the outline of its area moves what it shows
       { const L0 = exportLayout(), vs = curSheet().views || [];
+        // a view's title drags on its own
+        const onTitle = [...vs].reverse().find((v) => v.title && inRect(wp, paperRectOnSheet(viewTitleBox(v), L0)));
+        if (onTitle) { if (curViewId !== onTitle.id) { curViewId = onTitle.id; renderOptions(); } drag = { kind: 'viewTitle', id: onTitle.id, start: wp, dx0: onTitle.tdx || 0, dy0: onTitle.tdy || 0, R: L0.R }; requestRender(); break; }
         const onBox = [...vs].reverse().find((v) => inRect(wp, viewRectOnSheet(v, L0)));
         if (onBox) { if (curViewId !== onBox.id) { curViewId = onBox.id; renderOptions(); } drag = { kind: 'viewMove', id: onBox.id, start: wp, x0: onBox.x, y0: onBox.y, R: L0.R }; requestRender(); break; }
         const onSrc = [...vs].reverse().find((v) => inRect(wp, v.src));
@@ -1235,6 +1238,16 @@ function onPointerMove(e) {
     } else if (prefs.tool === 'export' && drag && drag.kind === 'viewMove') {
       const v = (curSheet().views || []).find((x) => x.id === drag.id), q = 0.125; // (on the paper, in 1/8" steps)
       if (v) setView(drag.id, clampView({ ...v, x: Math.round((drag.x0 + (wp[0] - drag.start[0]) / drag.R) / q) * q, y: Math.round((drag.y0 + (wp[1] - drag.start[1]) / drag.R) / q) * q }));
+    } else if (prefs.tool === 'export' && drag && drag.kind === 'viewTitle') {
+      const v = (curSheet().views || []).find((x) => x.id === drag.id), q = 1 / 16; // (on the paper, in 1/16" steps)
+      if (v) {
+        let tdx = Math.round((drag.dx0 + (wp[0] - drag.start[0]) / drag.R) / q) * q, tdy = Math.round((drag.dy0 + (wp[1] - drag.start[1]) / drag.R) / q) * q;
+        // (kept inside the drawing window)
+        const W0 = exportLayout().win, t = viewTitleBox({ ...v, tdx, tdy });
+        tdx += Math.max(0, W0.x - t.x) - Math.max(0, t.x + t.w - (W0.x + W0.w));
+        tdy += Math.max(0, W0.y - t.y) - Math.max(0, t.y + t.h - (W0.y + W0.h));
+        setView(drag.id, { tdx, tdy });
+      }
     } else if (prefs.tool === 'export' && drag && drag.kind === 'viewSrc') {
       const dx = Math.round(wp[0] - drag.start[0]), dy = Math.round(wp[1] - drag.start[1]), o = drag.src0; // (in 1" steps)
       setView(drag.id, { src: { x0: o.x0 + dx, y0: o.y0 + dy, x1: o.x1 + dx, y1: o.y1 + dy } });
@@ -1347,7 +1360,7 @@ function endPointer(e, cancelled) {
           if (!src.refused) viewPick = null;
         }
         renderOptions(); requestRender();
-      } else if (drag && (drag.kind === 'page' || drag.kind === 'title' || drag.kind === 'viewMove' || drag.kind === 'viewSrc')) { drag = null; renderOptions(); }
+      } else if (drag && (drag.kind === 'page' || drag.kind === 'title' || drag.kind === 'viewMove' || drag.kind === 'viewTitle' || drag.kind === 'viewSrc')) { drag = null; renderOptions(); }
       break;
     case 'stretch': {
       const d = drag; drag = null;
@@ -4966,10 +4979,15 @@ function viewRectOnSheet(v, L = exportLayout()) {
   const b = viewBox(v), sh = sheetRect(L);
   return { x0: sh.x0 + b.x * L.R, y0: sh.y0 + b.y * L.R, x1: sh.x0 + (b.x + b.w) * L.R, y1: sh.y0 + (b.y + b.h) * L.R };
 }
+// a box on the paper (x, y, w, h in paper inches), where it lies on the sheet over the drawing
+function paperRectOnSheet(b, L = exportLayout()) {
+  const sh = sheetRect(L);
+  return { x0: sh.x0 + b.x * L.R, y0: sh.y0 + b.y * L.R, x1: sh.x0 + (b.x + b.w) * L.R, y1: sh.y0 + (b.y + b.h) * L.R };
+}
 const inRect = (p, r) => p[0] >= r.x0 && p[0] <= r.x1 && p[1] >= r.y0 && p[1] <= r.y1;
 // keeps a view's box inside the drawing window (as far as it fits)
 function clampView(v, L = exportLayout()) {
-  const b = viewBox(v), W0 = L.win, th = v.title ? VIEW_TITLE_H : 0; // (its title goes under it)
+  const b = viewBox(v), W0 = L.win, th = v.title && !v.tdx && !v.tdy ? VIEW_TITLE_H : 0; // (its title goes under it, unless moved)
   return { ...v, x: Math.max(W0.x, Math.min(W0.x + W0.w - b.w, v.x)), y: Math.max(W0.y, Math.min(W0.y + W0.h - b.h - th, v.y)) };
 }
 function addView(src) {
