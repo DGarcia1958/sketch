@@ -162,7 +162,7 @@ function text(ctx, str, x, y, h, bold, align = 'left') {
 export const VIEW_TITLE_H = 0.6;
 const VIEW_NICE_FT = [1, 2, 4, 5, 8, 10, 16, 20, 25, 32, 40, 50, 64, 80, 100, 160, 200];
 const VT = { th: 18 / 96, gap: 0.12, rule: 11 / 96, bar: 9 / 96, lh: 0.07, bh: 0.045, nh: 0.055 };
-const VC = { r: 0.21, nh: 0.12, gap: 0.1 }; // the detail number's circle, left of the title
+const VC = { r: 0.21, nh: 0.18, gap: 0.1 }; // the detail number's circle, left of the title
 function viewTitleParts(v) {
   const b = viewBox(v), t = v.title.toUpperCase();
   const label = `SCALE: ${SCALES[v.scale].label}`;
@@ -184,7 +184,7 @@ function viewTitle(ctx, v, L, opts) {
     const cx = tb.x + VC.r, cy = y + tb.h / 2;
     ctx.lineWidth = (LINE_WEIGHTS.medium / 96) * lineFactor(L.R, opts.lines);
     ctx.beginPath(); ctx.arc(cx, cy, VC.r, 0, Math.PI * 2); ctx.stroke();
-    text(ctx, String(v.num), cx, cy - VC.nh / 2, VC.nh, false, 'center');
+    text(ctx, String(v.num), cx, cy - VC.nh / 2, VC.nh, true, 'center');
   }
   text(ctx, q.t, x, y, VT.th, false);
   // the rule: a Heavy line, as it prints at this sheet's scale and Lines choice
