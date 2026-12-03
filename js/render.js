@@ -1165,21 +1165,22 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
     ctx.save();
     ctx.strokeStyle = ctx.fillStyle = inkFor(pa.id); ctx.globalAlpha = 0.75; ctx.lineWidth = 1 / s; ctx.setLineDash([3 / s, 4 / s]);
     pathPolyline(ctx, pa.pts, true); ctx.stroke(); ctx.setLineDash([]);
-    const c = centroid(pa.pts), h = 9 / s, dr = patioDrain(pa);
-    const put = (t, at, dy = 0) => { ctx.save(); ctx.translate(at[0] - measureText(t, h).w / 2, at[1] + dy); strokeText(ctx, t, { h }); ctx.restore(); };
+    const dr = patioDrain(pa);
     ctx.globalAlpha = 0.9;
-    // its level marker: a small target, with the level of its top there
-    levelTarget(ctx, patioMark(pa), fmtLv(patioZ(pa, patioMark(pa)) + planDatum), s);
-    if (!dr || hideSlopes) { ctx.restore(); continue; } // (slope arrows and notes: hidden on request)
-    // the arrow: through the middle, down the slope, about a third of the way across
-    const L = Math.max(24, Math.min(72, dr.run / 3)), u = dr.u;
-    const a = [c[0] - (u[0] * L) / 2, c[1] - (u[1] * L) / 2], b = [c[0] + (u[0] * L) / 2, c[1] + (u[1] * L) / 2], k = 6 / s;
-    ctx.lineWidth = 1.1 / s;
-    ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b);
-    ctx.moveTo(b[0] - u[0] * k - u[1] * k * 0.6, b[1] - u[1] * k + u[0] * k * 0.6); ctx.lineTo(...b); ctx.lineTo(b[0] - u[0] * k + u[1] * k * 0.6, b[1] - u[1] * k - u[0] * k * 0.6);
-    ctx.stroke();
-    put(`${slopeTxt(pa.slope)}"/FT`, [c[0] - u[1] * h * 1.2, c[1] + u[0] * h * 1.2], h * 0.5);
-    put(fmtLv(patioLowZ(pa) + planDatum), [b[0] + u[0] * h * 1.4, b[1] + u[1] * h * 1.4], h * 0.5);
+    // its level marker: a small target, with the level of its top there; under the level, an arrow
+    // down the slope and the slope (they go together: drag the marker and they come along)
+    const m = patioMark(pa), lt = fmtLv(patioZ(pa, m) + planDatum), hs = 6, r = 3.5;
+    levelTarget(ctx, m, lt, s);
+    if (dr && !hideSlopes) {
+      const tw = measureText(lt, hs).w, x0 = m[0] + r * 1.7, u = dr.u, L = Math.min(Math.max(tw, 14), 10 / Math.max(Math.abs(u[1]), 0.01)), k = 2.2; // (short when it runs up or down the sheet)
+      const ay = Math.abs(u[1]) * L / 2, c = [x0 + Math.max(tw / 2, Math.abs(u[0]) * L / 2), m[1] + 0.5 + ay];
+      const a = [c[0] - (u[0] * L) / 2, c[1] - (u[1] * L) / 2], b = [c[0] + (u[0] * L) / 2, c[1] + (u[1] * L) / 2];
+      ctx.lineWidth = Math.min(1 / s, 0.5);
+      ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b);
+      ctx.moveTo(b[0] - u[0] * k - u[1] * k * 0.6, b[1] - u[1] * k + u[0] * k * 0.6); ctx.lineTo(...b); ctx.lineTo(b[0] - u[0] * k + u[1] * k * 0.6, b[1] - u[1] * k - u[0] * k * 0.6);
+      ctx.stroke();
+      ctx.save(); ctx.translate(x0, c[1] + ay + 1.5); strokeText(ctx, `SLOPES ${slopeTxt(pa.slope)}"/FT`, { h: hs * 0.85 }); ctx.restore();
+    }
     ctx.restore();
   }
   for (const p of elements) {

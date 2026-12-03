@@ -2986,7 +2986,7 @@ function startSelectDrag(wp, sp) {
     return;
   }
   // a patio's or deck's level marker: drag it to where its level should read
-  const pm = doc.elements.find((e) => e.type === 'patio' && e.pts && e.pts.length >= 3 && (() => { const q = toScreen(patioMark(e)); return Math.hypot(q[0] - sp[0], q[1] - sp[1]) <= 14; })());
+  const pm = doc.elements.find((e) => e.type === 'patio' && e.pts && e.pts.length >= 3 && (() => { const m = patioMark(e), q = toScreen(m); if (Math.hypot(q[0] - sp[0], q[1] - sp[1]) <= 14) return true; const w = toWorld(sp[0], sp[1]); return w[0] >= m[0] && w[0] <= m[0] + 50 && w[1] >= m[1] - 9 && w[1] <= m[1] + (e.slope > 0 ? 20 : 0); })());
   if (pm) {
     if (!selection.has(pm.id)) { selection.clear(); selection.add(pm.id); renderOptions(); }
     drag = { kind: 'pmark', id: pm.id, start: wp, sp0: sp, m0: patioMark(pm), moved: false };

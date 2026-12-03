@@ -33,16 +33,13 @@ export function patioZ(pa, p) {
   return (pa.level || 0) - (pa.slope / 12) * (p[0] * dr.u[0] + p[1] * dr.u[1] - dr.s0);
 }
 // Where its level marker sits (a target with its level there): mark, once moved; otherwise in the
-// middle, or for a sloped one, up the slope from the arrow (see the plan's drawing of it)
+// middle
 export function patioMark(pa) {
   if (pa.mark) return pa.mark;
   const P = pa.pts; let a = 0, cx = 0, cy = 0;
   for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length], k = p[0] * q[1] - q[0] * p[1]; a += k; cx += (p[0] + q[0]) * k; cy += (p[1] + q[1]) * k; }
   const c = Math.abs(a) > 1e-9 ? [cx / (3 * a), cy / (3 * a)] : P[0];
-  const dr = patioDrain(pa);
-  if (!dr) return c;
-  const L = Math.max(24, Math.min(72, dr.run / 3)) / 2 + 14;
-  return [c[0] - dr.u[0] * L, c[1] - dr.u[1] * L];
+  return c; // (its slope arrow and note sit with it, under its level)
 }
 // Its top at its low side
 export function patioLowZ(pa) {
