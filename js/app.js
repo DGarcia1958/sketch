@@ -964,7 +964,7 @@ function pruneSelection() {
   if (prefs.tool === 'select') renderOptions();
 }
 
-const PRIORITY = { opening: 0, dim: 0.5, text: 0.6, area: 0.6, furn: 0.8, line: 1, elev: 1.5, wall: 2, roof: 2.8, zone: 2.9, spot: 0.7, fill: 3, patio: 2.95, planref: 3.3 };
+const PRIORITY = { opening: 0, dim: 0.5, text: 0.6, area: 0.6, furn: 0.8, line: 1, elev: 1.5, wall: 2, roof: 2.8, zone: 2.9, spot: 0.7, flmark: 0.7, fill: 3, patio: 2.95, planref: 3.3 };
 // The box around an area's note on the drawing (only when it is shown there).
 const AREA_LABEL_H = 7;
 function areaNoteBox(el, pad = 0) {
@@ -993,7 +993,7 @@ function hitCandidates(p, tolPx = 10) {
     if (d > tol) continue;
     let pr = PRIORITY[el.type] ?? 3;
     // a tap right on a ground spot's marker picks the spot, even over a door or window there
-    if (el.type === 'spot' && dist(p, el.p) * doc.view.scale <= 14) pr = -1;
+    if ((el.type === 'spot' || el.type === 'flmark') && dist(p, el.p) * doc.view.scale <= 14) pr = -1;
     if (el.type === 'opening') {
       // a tap only in a door's swing (not on the door itself) gives way to walls and lines there
       const w = byId.get(el.wallId), g = w && openingGeom(el, w);
@@ -1097,6 +1097,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (matchPick) { const wp = toWorld(sx, sy); setTimeout(() => doMatch(wp), 0); return; }
   if (elevPick) { const wp = toWorld(sx, sy); setTimeout(() => elevationsFrom(wp), 0); return; }
   if (groundPick) { const wp = toWorld(sx, sy); setTimeout(() => placeSpot(wp), 0); return; }
+  if (flPick) { const wp = toWorld(sx, sy); setTimeout(() => placeFloorMark(wp), 0); return; }
   if (patioEdgePick) { const wp = toWorld(sx, sy); setTimeout(() => pickPatioEdge(wp), 0); return; }
   if (penId !== null) { log(`pen ignored: penId stuck=${penId} new=${e.pointerId}`); return; }
   penId = e.pointerId;
@@ -3876,6 +3877,15 @@ function placeSpot(wp) {
   commit([...doc.elements, { id: uid(), type: 'spot', p, z: neg ? -n : n }]);
   renderOptions(); openLevelsPanel();
 }
+// Floor level markers (FF and the level): placed on this floor, then dragged where they should read.
+// The level starts as this floor's (or the level zone's, when put inside one); select one to change it.
+let flPick = false;
+function placeFloorMark(wp) {
+  flPick = false;
+  const p = dimSnap(wp), z = doc.elements.find((e) => e.type === 'zone' && e.pts && e.pts.length >= 3 && pointInPolygon(p, e.pts));
+  commit([...doc.elements, { id: uid(), type: 'flmark', p, z: (curFloor().level || 0) + (z ? z.level || 0 : 0) }]);
+  renderOptions(); toast('Floor level marker placed: drag it to move it; select it to change its level');
+}
 let zoneMode = false; // the Area tool is drawing a level zone
 const fmtLevel = (n) => (n < -0.01 ? `-${formatInches(-n)}` : n > 0.01 ? `+${formatInches(n)}` : '0\'-0"');
 const askLevel = (q, cur) => { const a = prompt(q, fmtLevel(cur || 0)); if (a == null) return null; const neg = /^\s*-/.test(a), n = parseLength(a.replace(/^\s*[-+]/, '')); return n == null ? null : neg ? -n : n; };
@@ -3908,7 +3918,7 @@ function openLevelsPanel() {
       continue;
     }
     row(btn(`${on ? '● ' : ''}${f.name}`, () => { switchFloor(f.id); openLevelsPanel(); }, `grow ${on ? 'on' : ''}`),
-      btn(fmtLevel(f.level || 0), () => { const n = askLevel(`Finish floor of ${f.name}, from the main floor`, f.level); if (n != null) { doc.floors = doc.floors.map((x) => (x.id === f.id ? { ...x, level: n } : x)); scheduleSave(); openLevelsPanel(); requestRender(); } }),
+      btn(fmtLevel(f.level || 0), () => { const n = askLevel(`Finish floor of ${f.name}, from the main floor`, f.level); if (n != null) { const dz = n - (f.level || 0), shift = (els) => (els || []).map((e) => (e.type === 'flmark' ? { ...e, z: (e.z || 0) + dz } : e)); if (f.id === doc.curFloor) doc.elements = shift(doc.elements); else if (doc.floorEls[f.id]) doc.floorEls = { ...doc.floorEls, [f.id]: shift(doc.floorEls[f.id]) }; doc.floors = doc.floors.map((x) => (x.id === f.id ? { ...x, level: n } : x)); scheduleSave(); openLevelsPanel(); requestRender(); } }),
       btn(f.height > 0 ? `walls ${formatInches(f.height)}` : 'walls …', () => { const a = prompt(`Usual wall height on ${f.name} (empty: each elevation's)`, f.height > 0 ? formatInches(f.height) : ''); if (a == null) return; const n = a.trim() ? parseLength(a) : null; doc.floors = doc.floors.map((x) => (x.id === f.id ? { ...x, height: n > 0 ? n : null } : x)); scheduleSave(); openLevelsPanel(); requestRender(); }),
       btn('…', () => {
         const a = prompt(`Rename ${f.name} (or type DELETE to remove this floor and what's drawn on it)`, f.name);
@@ -3946,6 +3956,8 @@ function openLevelsPanel() {
     btn('Remove', () => { commit(doc.elements.filter((x) => x.id !== z.id)); openLevelsPanel(); }, 'danger'));
   row(btn('+ Level zone', () => { zoneMode = true; patioMode = false; areaPts = []; levelsPanel.hidden = true; setTool('area'); toast('Tap the corners of the zone (round the outside of its walls), then Done'); }));
   hint('A part of this floor at another level: a sunken room, a step down to the garage. Its walls stand at its level.');
+  row(btn(flPick ? 'Tap the drawing…' : '+ Floor level marker', () => { flPick = true; levelsPanel.hidden = true; toast(`Tap where the ${curFloor().name} level marker goes`); }));
+  hint('A target with FF and the floor level, on this floor. Drag it to move it.');
   h('Ground');
   const spots = doc.elements.filter((e) => e.type === 'spot');
   row(btn('+ Patio / slab', startPatio));
@@ -4502,7 +4514,7 @@ function stretchElements(els, box, dx, dy) {
       return { ...e, pts: stretchPolyline(e.pts, box, dx, dy), ...(e.skel ? { skel: stretchPolyline(e.skel, box, dx, dy) } : {}) };
     }
     if ((e.type === 'text' || e.type === 'furn') && inBox(e.p, box)) return { ...e, p: [e.p[0] + dx, e.p[1] + dy] };
-    if (e.type === 'spot' && inBox(e.p, box)) return { ...e, p: [e.p[0] + dx, e.p[1] + dy] };
+    if ((e.type === 'spot' || e.type === 'flmark') && inBox(e.p, box)) return { ...e, p: [e.p[0] + dx, e.p[1] + dy] };
     // a roof's corners inside the box come along (so it stays on the walls it was traced round)
     if (e.type === 'roof' && e.pts.some((p) => inBox(p, box))) return { ...e, pts: e.pts.map((p) => (inBox(p, box) ? [p[0] + dx, p[1] + dy] : p)) };
     if ((e.type === 'patio' || e.type === 'zone') && (e.pts.some((p) => inBox(p, box)) || (e.mark && inBox(e.mark, box)))) return { ...e, pts: e.pts.map((p) => (inBox(p, box) ? [p[0] + dx, p[1] + dy] : p)), ...(e.mark && inBox(e.mark, box) ? { mark: [e.mark[0] + dx, e.mark[1] + dy] } : {}) };
@@ -4611,7 +4623,7 @@ window.addEventListener('keydown', (e) => {
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && k === 'd') { e.preventDefault(); duplicateSelection(); }
   else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) (prefs.tool === 'fill' ? deleteFillSelection() : deleteSelection());
-  else if (!mod && e.key === 'Escape') { selection.clear(); pendingCut = null; dimChain = []; dimEdit = null; pendingDoor = null; $('#banner').hidden = true; hideChooser(); renderOptions(); requestRender(); }
+  else if (!mod && e.key === 'Escape') { selection.clear(); pendingCut = null; dimChain = []; dimEdit = null; pendingDoor = null; flPick = false; $('#banner').hidden = true; hideChooser(); renderOptions(); requestRender(); }
   else if (!mod && { v: 1, s: 1, l: 1, w: 1, r: 1, t: 1, x: 1, u: 1, a: 1, d: 1, o: 1, f: 1, e: 1, k: 1 }[k]) setTool({ v: 'select', s: 'stretch', l: 'line', w: 'wall', r: 'rect', t: 'trim', x: 'text', u: 'furn', a: 'area', d: 'dim', o: 'opening', f: 'fill', e: 'erase', k: 'roof' }[k]);
 });
 window.addEventListener('keyup', (e) => {
@@ -5783,6 +5795,14 @@ function renderOptionsBar() {
         button('Delete', deleteSelection, 'danger');
         break;
       }
+      if (sel.length === 1 && types.has('flmark')) {
+        const x = sel[0];
+        label(`Floor level marker FF ${fmtLevel(x.z || 0)}`);
+        button('Level…', () => { const n = askLevel('Floor level shown here, from the main floor', x.z); if (n != null) updateSelected((e) => ({ ...e, z: n })); });
+        label('Drag it to move it');
+        button('Delete', deleteSelection, 'danger');
+        break;
+      }
       if (sel.length === 1 && (types.has('spot') || types.has('zone'))) {
         const x = sel[0], spot = x.type === 'spot';
         label(spot ? `Ground spot ${fmtLevel(x.z || 0)}` : `Level zone ${fmtLevel(x.level || 0)}`);
@@ -5803,7 +5823,7 @@ function renderOptionsBar() {
         label('Reshape it in the Area tool');
         break;
       }
-      const names = { wall: 'wall', line: 'line', opening: 'opening', fill: 'fill', text: 'note', furn: 'piece', dim: 'dimension', area: 'area note', scalebar: 'scale', roof: 'roof', zone: 'level zone', spot: 'ground spot', elev: 'elevation', planref: 'reference plan' };
+      const names = { wall: 'wall', line: 'line', opening: 'opening', fill: 'fill', text: 'note', furn: 'piece', dim: 'dimension', area: 'area note', scalebar: 'scale', roof: 'roof', zone: 'level zone', spot: 'ground spot', flmark: 'floor level marker', elev: 'elevation', planref: 'reference plan' };
       label(sel.length === 1 ? `1 ${names[sel[0].type]}` : `${sel.length} items`);
       button('Delete', deleteSelection, 'danger');
       button('Move…', openMovePanel);

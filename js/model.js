@@ -276,7 +276,7 @@ export function hitDistance(el, p, byId) {
   if (el.type === 'area') return pointInPolygon(p, el.pts) ? 0 : closestOnPolyline(p, [...el.pts, el.pts[0]]).d;
   if (el.type === 'zone' || el.type === 'roof' || el.type === 'patio') return closestOnPolyline(p, [...el.pts, el.pts[0]]).d; // (by its outline)
   if (el.type === 'scalebar') { const g = scaleBarGeom(el); return p[0] >= el.p[0] && p[0] <= el.p[0] + g.w && p[1] >= el.p[1] + g.y0 && p[1] <= el.p[1] + g.y1 ? 0 : Infinity; }
-  if (el.type === 'spot') return Math.max(0, dist(p, el.p) - 6);
+  if (el.type === 'spot' || el.type === 'flmark') return Math.max(0, dist(p, el.p) - 6);
   return Infinity;
 }
 function sideOf(p, g, el) {
@@ -297,6 +297,7 @@ export function elementBounds(el, byId) {
   else if (el.type === 'area' || el.type === 'zone' || el.type === 'patio') pts = el.pts;
   else if (el.type === 'roof') { pts = el.pts; pad = (el.overhang || 0) + 2; }
   else if (el.type === 'spot') { pts = [el.p]; pad = 8; }
+  else if (el.type === 'flmark') { pts = [el.p, [el.p[0] + 50, el.p[1] - 8]]; pad = 6; } // (and its note)
   else if (el.type === 'scalebar') { const g = scaleBarGeom(el); pts = [[el.p[0], el.p[1] + g.y0], [el.p[0] + g.w, el.p[1] + g.y1]]; }
   else if (el.type === 'opening') {
     const w = byId && byId.get(el.wallId);
@@ -353,7 +354,7 @@ export function transformElement(el, f) {
   if (el.type === 'patio') return { ...el, pts: el.pts.map(mapPt), ...(el.mark ? { mark: mapPt(el.mark) } : {}) };
   if (el.type === 'area' || el.type === 'zone') return { ...el, pts: el.pts.map(mapPt) };
   if (el.type === 'scalebar') return { ...el, p: f(el.p) }; // (it stays level)
-  if (el.type === 'spot') return { ...el, p: f(el.p) };
+  if (el.type === 'spot' || el.type === 'flmark') return { ...el, p: f(el.p) };
   if (el.type === 'elev' || el.type === 'planref') {
     // its frame: where its origin sits, and which ways x and height run
     const O = f(el.O), X = f(add(el.O, el.ex)), Y = f(add(el.O, el.ey));

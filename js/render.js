@@ -1126,7 +1126,26 @@ function drawScaleBars(ctx, elements, s, inkFor) {
 }
 // Level zones (dashed, with their floor level) and ground spots (a target with the ground level).
 const fmtLv = (n) => { const neg = n < -0.01, q = Math.round(Math.abs(n) * 4) / 4, ft = Math.floor(q / 12), inch = +(q - ft * 12).toFixed(2); return `${neg ? '-' : n > 0.01 ? '+' : ''}${ft}'-${inch}"`; };
+// A level marker: a small target, quarters filled, with its level beside it (sized to the
+// drawing, as S notes are: 6" letters)
+function levelTarget(ctx, m, text, s) {
+  const hs = 6, r = 3.5;
+  ctx.save(); ctx.lineWidth = Math.min(1 / s, 0.5);
+  ctx.beginPath(); ctx.arc(m[0], m[1], r, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(m[0], m[1]); ctx.arc(m[0], m[1], r, -Math.PI / 2, 0); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(m[0], m[1]); ctx.arc(m[0], m[1], r, Math.PI / 2, Math.PI); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(m[0] - r * 1.5, m[1]); ctx.lineTo(m[0] + r * 1.5, m[1]); ctx.moveTo(m[0], m[1] - r * 1.5); ctx.lineTo(m[0], m[1] + r * 1.5); ctx.stroke();
+  ctx.translate(m[0] + r * 1.7, m[1] - r * 0.6 - hs); strokeText(ctx, text, { h: hs });
+  ctx.restore();
+}
 function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
+  // floor level markers: FF and the level, where they're put
+  for (const f of elements) {
+    if (f.type !== 'flmark') continue;
+    ctx.save(); ctx.strokeStyle = ctx.fillStyle = inkFor(f.id); ctx.globalAlpha = 0.9;
+    levelTarget(ctx, f.p, `FF ${fmtLv(f.z || 0)}`, s);
+    ctx.restore();
+  }
   for (const z of elements) {
     if (z.type !== 'zone' || !z.pts || z.pts.length < 3) continue;
     ctx.save();
@@ -1147,14 +1166,7 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
     const put = (t, at, dy = 0) => { ctx.save(); ctx.translate(at[0] - measureText(t, h).w / 2, at[1] + dy); strokeText(ctx, t, { h }); ctx.restore(); };
     ctx.globalAlpha = 0.9;
     // its level marker: a small target, with the level of its top there
-    { const m = patioMark(pa), hs = 6, r = 3.5; // (sized to the drawing, as S notes are: 6" letters)
-      ctx.save(); ctx.lineWidth = Math.min(1 / s, 0.5);
-      ctx.beginPath(); ctx.arc(m[0], m[1], r, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(m[0], m[1]); ctx.arc(m[0], m[1], r, -Math.PI / 2, 0); ctx.closePath(); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(m[0], m[1]); ctx.arc(m[0], m[1], r, Math.PI / 2, Math.PI); ctx.closePath(); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(m[0] - r * 1.5, m[1]); ctx.lineTo(m[0] + r * 1.5, m[1]); ctx.moveTo(m[0], m[1] - r * 1.5); ctx.lineTo(m[0], m[1] + r * 1.5); ctx.stroke();
-      ctx.translate(m[0] + r * 1.7, m[1] - r * 0.6 - hs); strokeText(ctx, fmtLv(patioZ(pa, m)), { h: hs });
-      ctx.restore(); }
+    levelTarget(ctx, patioMark(pa), fmtLv(patioZ(pa, patioMark(pa))), s);
     if (!dr || hideSlopes) { ctx.restore(); continue; } // (slope arrows and notes: hidden on request)
     // the arrow: through the middle, down the slope, about a third of the way across
     const L = Math.max(24, Math.min(72, dr.run / 3)), u = dr.u;
