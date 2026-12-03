@@ -26,7 +26,7 @@ const stage = $('#stage');
 const log = (m) => window.__log?.(m);
 
 const GRID2_COLORS = ['#ffd166', '#6ee7b7', '#f78fb3', '#9ad0ff'];
-const WALL_PRESETS = [4, 6, 8, 10, 12];
+const WALL_PRESETS = [1, 2, 4, 6, 8, 10, 12];
 const MIN_SCALE = 0.05, MAX_SCALE = 40; // CSS px per inch
 const PALETTE = [
   { key: 'yellow', room: 'rgba(255,214,102,0.30)', wall: '#ffd166' },
