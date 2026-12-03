@@ -39,6 +39,7 @@ export const CATALOG = [
     { kind: 'lav', name: 'Bath sink', w: 20, d: 17 },
     { kind: 'tub', name: 'Tub', w: 60, d: 30 },
     { kind: 'shower', name: 'Shower', w: 36, d: 36 },
+    { kind: 'showerneo', name: 'Corner shower (neo-angle)', w: 38, d: 38 },
   ] },
   { group: 'Outdoor', items: [
     { kind: 'tree', name: 'Tree', w: 120, d: 120 },
@@ -357,6 +358,29 @@ export function drawPiece(ctx, kind, w, d) {
       ctx.moveTo(x0, y0); ctx.lineTo(x0 + w, y0 + d); ctx.moveTo(x0 + w, y0); ctx.lineTo(x0, y0 + d);
       ellipse(ctx, 0, 0, 2, 2);
       break;
+    case 'showerneo': {
+      // neo-angle corner shower: walls at the back and left; glass returns on the other two
+      // sides and a diagonal front across the open corner, with a pivot door swinging out
+      const x1 = x0 + w, y1 = y0 + d, r = Math.min(11, w * 0.3, d * 0.3);
+      const P = [x1, y0 + r], Q = [x0 + r, y1];
+      ctx.moveTo(x0, y0); ctx.lineTo(x1, y0); ctx.lineTo(...P); ctx.lineTo(...Q); ctx.lineTo(x0, y1); ctx.closePath();
+      const L = Math.hypot(Q[0] - P[0], Q[1] - P[1]), u = [(Q[0] - P[0]) / L, (Q[1] - P[1]) / L], n = [u[1], -u[0]];
+      const dw = Math.min(24, L * 0.65), M = [(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2];
+      const H = [M[0] - (u[0] * dw) / 2, M[1] - (u[1] * dw) / 2], E = [M[0] + (u[0] * dw) / 2, M[1] + (u[1] * dw) / 2];
+      fine(ctx, () => {
+        const g = 1.5; // glass, just inside the curb
+        ctx.moveTo(x1 - g, y0); ctx.lineTo(x1 - g, P[1] - g * 0.4);
+        ctx.lineTo(H[0] - n[0] * g, H[1] - n[1] * g);
+        ctx.moveTo(E[0] - n[0] * g, E[1] - n[1] * g);
+        ctx.lineTo(Q[0] - g * 0.4, y1 - g); ctx.lineTo(x0, y1 - g);
+        const O = [H[0] + n[0] * dw, H[1] + n[1] * dw]; // the door, open 90 degrees outward
+        ctx.moveTo(H[0] - n[0] * g, H[1] - n[1] * g); ctx.lineTo(...O);
+        const a0 = Math.atan2(n[1], n[0]), a1 = Math.atan2(u[1], u[0]);
+        ctx.moveTo(...O); ctx.arc(H[0], H[1], dw, a0, a1, false);
+        ellipse(ctx, x0 + (w - r) * 0.4, y0 + (d - r) * 0.4, 2, 2); // drain
+      });
+      break;
+    }
     case 'tree': {
       // canopy of soft lobes; trunk and branching seen from above
       const rnd = seeded(kind, w, d), R = w / 2;
