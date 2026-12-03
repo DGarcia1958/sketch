@@ -320,6 +320,7 @@ function render() {
       ctx.restore();
     }
   }
+  if (!exporting) drawRefElevations(els);
   drawElements(ctx, els, {
     scale: exporting ? 96 / (lineFactor(pL.R, prefs.export.lines) * pL.R) : v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, dimmed: erasing,
     hideSpots: prefs.showSpots === false && !groundPick,
@@ -575,7 +576,7 @@ function render() {
     ctx.restore();
   }
   // Marquee
-  if (drag && drag.kind === 'marquee' && drag.cur) {
+  if (drag && (drag.kind === 'marquee' || drag.kind === 'refPick') && drag.cur) {
     const [a, b] = [drag.start, drag.cur];
     ctx.setLineDash([6 / v.scale, 4 / v.scale]);
     ctx.strokeStyle = COLORS.select; ctx.lineWidth = 1 / v.scale;
@@ -893,8 +894,8 @@ function buildSnapCtx(excludeIds = null, tool = prefs.tool) {
       center: wallCenter(w), thick: w.thick,
       ends: isClosed(w.pts) ? null : [w.pts[0], w.pts[w.pts.length - 1]],
     })),
-    lines: [...els.filter((e) => e.type === 'line').map((l) => l.pts), ...els.filter((e) => e.type === 'elev').flatMap((e) => elevView(e).lines.map((l) => l.pts))],
-    endpoints: [...endpoints, ...els.filter((e) => e.type === 'elev').flatMap((e) => elevView(e).lines.flatMap((l) => (isClosed(l.pts) ? l.pts : [l.pts[0], l.pts[l.pts.length - 1]])))],
+    lines: [...els.filter((e) => e.type === 'line').map((l) => l.pts), ...els.filter((e) => e.type === 'elev' && !(e.ref && prefs.showRefs === false)).flatMap((e) => elevView(e).lines.map((l) => l.pts))],
+    endpoints: [...endpoints, ...els.filter((e) => e.type === 'elev' && !(e.ref && prefs.showRefs === false)).flatMap((e) => elevView(e).lines.flatMap((l) => (isClosed(l.pts) ? l.pts : [l.pts[0], l.pts[l.pts.length - 1]])))],
     tool,
     feel: prefs.feel,
   };
@@ -981,6 +982,7 @@ function hitCandidates(p, tolPx = 10) {
   for (const el of doc.elements) {
     let d;
     if (el.type === 'spot' && prefs.showSpots === false) continue; // (hidden)
+    if (el.type === 'elev' && el.ref && (el.refLock || prefs.showRefs === false)) continue; // (a locked reference: never picked)
     if (el.type === 'area') {
       // Areas are edited in the Area tool; Select can only pick a note shown on the drawing.
       if (!el.pinned) continue;
@@ -1350,7 +1352,7 @@ function endPointer(e, cancelled) {
         const gone = erasing, keys = erasingKeys;
         erasing = new Set(); erasingKeys = new Set();
         commit(doc.elements.filter((el) => !gone.has(el.id)).map((el) => {
-          if (el.type !== 'elev') return el;
+          if (el.type !== 'elev' || el.ref) return el;
           const add = [...keys].filter((k) => k.startsWith(`${el.id}|`)).map((k) => k.slice(el.id.length + 1));
           return add.length ? { ...el, hidden: [...new Set([...(el.hidden || []), ...add])] } : el;
         }));
@@ -2938,7 +2940,8 @@ let elevWallPick = null; // a wall picked on a selected elevation: { elevId, wal
 let elevOpPick = null;   // a window or door picked on one: { elevId, opId }
 function startSelectDrag(wp, sp) {
   // On a selected elevation: tap a wall to pick it (its height can then be set), or drag its top
-  const selEl = selection.size === 1 ? doc.elements.find((x) => x.type === 'elev' && selection.has(x.id)) : null;
+  if (refCopy) { drag = { kind: 'refPick', start: wp, cur: wp, sp0: sp }; return; }
+  const selEl = selection.size === 1 ? doc.elements.find((x) => x.type === 'elev' && !x.ref && selection.has(x.id)) : null;
   if (selEl) {
     const v = elevView(selEl), [x, h] = toElevLocal(selEl, wp);
     // a window or door: pick it (its style and sizes can then be set)
@@ -3111,6 +3114,8 @@ function moveSelectDrag(wp, sp) {
     if (!drag.moved && Math.hypot(dx, dy) * doc.view.scale < 4) return;
     drag.moved = true;
     [dx, dy] = snapDelta(dx, dy, drag.stick || (drag.stick = {}));
+    { const r = selection.size === 1 ? els.find((x) => x.type === 'elev' && x.ref && selection.has(x.id)) : null;
+      if (r && !freeHeld) [dx, dy] = refSnap(r, dx, dy); }
     drag.d = [dx, dy];
     const f = translateFn(dx, dy);
     const moving = withAttachedDims(els);
@@ -3124,8 +3129,8 @@ function moveSelectDrag(wp, sp) {
     { const pa = subPolyline(drag.c, drag.cum, o.s0, o.s0)[0], pb = subPolyline(drag.c, drag.cum, s0, s0)[0]; if (pa && pb) drag.d = [pb[0] - pa[0], pb[1] - pa[1]]; }
     drag.moved = drag.moved || Math.abs(ds) > 0;
     preview = els.map((el) => (el.id === o.id ? { ...el, s0, s1: s0 + w } : el));
-  } else if (drag.kind === 'marquee') {
-    drag.cur = wp;
+  } else if (drag.kind === 'marquee' || drag.kind === 'refPick') {
+    drag.cur = wp; if (drag.kind === 'refPick') requestRender();
   }
 }
 
@@ -3146,6 +3151,7 @@ function endSelectDrag(cancelled) {
     renderOptions(); requestRender();
     return;
   }
+  if (d.kind === 'refPick') { if (!cancelled) refPickEnd(d); return; }
   if (d.kind === 'marquee') {
     const a = d.start, b = d.cur || d.start;
     const box = { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) };
@@ -3154,6 +3160,7 @@ function endSelectDrag(cancelled) {
       const byId = byIdMap();
       for (const el of doc.elements) {
         const r = elementBounds(el, byId);
+        if (el.type === 'elev' && el.ref && el.refLock) continue;
         if (el.type !== 'area' && r && r.x0 >= box.x0 && r.x1 <= box.x1 && r.y0 >= box.y0 && r.y1 <= box.y1) selection.add(el.id);
       }
       expandGroups();
@@ -3734,7 +3741,7 @@ function elevationGroups(els = doc.elements) {
 // Elevations sheet (and the plan on its own sheet, if it has none yet). Live elevations keep
 // following the plan; older ones (still-grouped lines) just move.
 function arrangeElevations() {
-  const lives = doc.elements.filter((e) => e.type === 'elev');
+  const lives = doc.elements.filter((e) => e.type === 'elev' && !e.ref);
   const groups = elevationGroups();
   if (!lives.length && !groups.length) { toast('No elevations to arrange'); return; }
   // a reference copy of the plan above each live elevation, lined up with it?
@@ -3974,7 +3981,7 @@ $('#btn-levels').addEventListener('click', (e) => { e.stopPropagation(); if (!le
 // ---------- live elevations ----------
 // New lines, notes, dimensions and pieces drawn over a live elevation belong to it from then on.
 function attachToElevations(prev, next) {
-  const elevs = next.filter((e) => e.type === 'elev');
+  const elevs = next.filter((e) => e.type === 'elev' && !e.ref);
   if (!elevs.length) return next;
   const had = new Set(prev.map((e) => e.id));
   const boxes = elevs.map((e) => ({ id: e.id, b: elementBounds(e) })).filter((x) => x.b);
@@ -4153,12 +4160,101 @@ function setWindowMullion(e, opId, axis, pos, len) {
 function detachElevation(e) {
   // (each line on its own, not grouped: ready to edit)
   const v = elevView(e);
-  const lines = v.lines.map((l) => ({ id: uid(), type: 'line', pts: l.pts, weight: l.weight, ...(l.w != null ? { w: l.w } : {}), ...(l.earth ? { earth: l.earth } : {}), ...(l.faint ? { faint: true } : {}), ...(l.dash ? { dash: 'dashed' } : {}) }));
+  const src = { d: e.d, H: e.H, O: e.O, ex: e.ex, ey: e.ey, ...(e.look ? { look: e.look } : {}), ...(e.planId ? { planId: e.planId } : {}) }; // (for Compare with plan)
+  const lines = v.lines.map((l) => ({ id: uid(), type: 'line', pts: l.pts, weight: l.weight, detSrc: src, ...(l.w != null ? { w: l.w } : {}), ...(l.earth ? { earth: l.earth } : {}), ...(l.faint ? { faint: true } : {}), ...(l.dash ? { dash: 'dashed' } : {}) }));
   const texts = v.texts.map((t) => ({ id: uid(), type: 'text', p: t.p, text: t.text, h: t.h, bold: t.bold, angle: t.angle }));
   // (stucco walls: fills of their own, behind the lines)
   const fills = (v.fills || []).map((f) => ({ id: uid(), type: 'fill', seed: f.pts[0], pts: f.pts, holes: f.holes, color: null, texture: f.texture, texAngle: 0 }));
   commit([...fills, ...doc.elements.filter((x) => x.id !== e.id).map((x) => { if (x.elevOf !== e.id) return x; const n = { ...x }; delete n.elevOf; return n; }), ...lines, ...texts]);
   selection.clear(); renderOptions();
+}
+
+// ---------- reference elevations ----------
+// A live elevation used as a reference ({ ref: true }): drawn faint and orange under everything, on
+// screen only (never exported or printed), still following the plan. Put it over a detached, edited
+// elevation to see what the plan has changed since. Until it's locked (refLock) it's picked and
+// dragged like anything else, snapping to line up with the lines under it; locked, taps pass
+// through it. Copy from reference picks its lines (taps, or a box) and adds them as plain lines.
+const REF_INK = '#ff9a3c';
+let refCopy = null; // { picked: Set of `${refId}|${lineKey}` } while picking lines to copy
+const refsOf = (els) => els.filter((e) => e.type === 'elev' && e.ref);
+function drawRefElevations(els) {
+  const refs = refsOf(els);
+  if (!refs.length || (prefs.showRefs === false && !refCopy)) return;
+  const s = doc.view.scale;
+  ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  for (const r of refs) {
+    for (const l of elevView(r).lines) {
+      const picked = refCopy && refCopy.picked.has(`${r.id}|${l.key}`);
+      ctx.strokeStyle = picked ? COLORS.select : REF_INK;
+      ctx.globalAlpha = picked ? 1 : refCopy ? 0.9 : 0.7;
+      ctx.lineWidth = Math.max((l.w ?? LINE_WEIGHTS[l.weight] ?? 2) * (picked ? 1.6 : 1), 1.2) / s;
+      ctx.setLineDash(l.dash ? [5 / s, 4 / s] : []);
+      pathPolyline(ctx, l.pts, false); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+// Moving a reference by (dx, dy): nudged so as many of its line ends as possible land on the
+// line ends of what's under it (within a few pixels), when at least three do.
+function refSnap(r, dx, dy) {
+  const tol = 10 / doc.view.scale, cell = tol;
+  const mine = []; for (const l of elevView(r).lines) { mine.push(l.pts[0], l.pts[l.pts.length - 1]); }
+  if (!mine.length) return [dx, dy];
+  const grid = new Map(), key = (x, y) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+  const addT = (p) => { const k = key(p[0], p[1]); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(p); };
+  for (const e of doc.elements) {
+    if (e.type === 'line' && e.pts && e.pts.length) { addT(e.pts[0]); addT(e.pts[e.pts.length - 1]); }
+    else if (e.type === 'elev' && !e.ref) for (const l of elevView(e).lines) { addT(l.pts[0]); addT(l.pts[l.pts.length - 1]); }
+  }
+  const near = (x, y, rad) => {
+    const out = [], cx = Math.floor(x / cell), cy = Math.floor(y / cell), n = Math.ceil(rad / cell);
+    for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) for (const p of grid.get(`${cx + i},${cy + j}`) || []) if (Math.hypot(p[0] - x, p[1] - y) <= rad) out.push(p);
+    return out;
+  };
+  // candidate corrections: from each of my ends to target ends close to where it is now
+  const cands = [];
+  for (const p of mine) for (const q of near(p[0] + dx, p[1] + dy, tol)) cands.push([q[0] - p[0] - dx, q[1] - p[1] - dy]);
+  if (!cands.length) return [dx, dy];
+  cands.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+  let best = null, bestN = 2;
+  for (const c of cands.slice(0, 40)) {
+    let n = 0;
+    for (const p of mine) if (near(p[0] + dx + c[0], p[1] + dy + c[1], 0.5).length) n++;
+    if (n > bestN) { bestN = n; best = c; }
+  }
+  return best ? [dx + best[0], dy + best[1]] : [dx, dy];
+}
+// Copy from reference: a tap picks (or drops) the nearest orange line; a box picks every line in it.
+function refPickEnd(d) {
+  const a = d.start, b = d.cur || d.start, refs = refsOf(doc.elements);
+  const boxed = (Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1])) * doc.view.scale > 8;
+  if (boxed) {
+    const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+    for (const r of refs) for (const l of elevView(r).lines) if (l.pts.every((p) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1)) refCopy.picked.add(`${r.id}|${l.key}`);
+  } else {
+    let best = null, bd = 14 / doc.view.scale;
+    for (const r of refs) for (const l of elevView(r).lines) { const q = closestOnPolyline(a, l.pts).d; if (q < bd) { bd = q; best = `${r.id}|${l.key}`; } }
+    if (best) { if (refCopy.picked.has(best)) refCopy.picked.delete(best); else refCopy.picked.add(best); }
+  }
+  renderOptions(); requestRender();
+}
+function copyFromRef() {
+  const add = [];
+  for (const r of refsOf(doc.elements)) for (const l of elevView(r).lines) {
+    if (!refCopy.picked.has(`${r.id}|${l.key}`)) continue;
+    add.push({ id: uid(), type: 'line', pts: l.pts.map((p) => [p[0], p[1]]), weight: l.weight, ...(l.w != null ? { w: l.w } : {}), ...(l.faint ? { faint: true } : {}), ...(l.dash ? { dash: 'dashed' } : {}) });
+  }
+  refCopy = null;
+  if (add.length) { commit([...doc.elements, ...add]); selection.clear(); add.forEach((x) => selection.add(x.id)); toast(`${add.length} line${add.length > 1 ? 's' : ''} copied into your elevation`); }
+  renderOptions(); requestRender();
+}
+// A detached elevation, compared with its plan now: a reference made where it was detached.
+function compareWithPlan(src) {
+  const r = { id: uid(), type: 'elev', ...src, hidden: [], ref: true, refLock: true };
+  prefs.showRefs = true; savePrefs();
+  commit([...doc.elements, r]); selection.clear(); renderOptions(); requestRender();
+  toast('The plan as it is now shows in orange under your elevation. If it doesn\'t line up, use Move reference.', 5000);
 }
 
 // ---------- match ----------
@@ -4236,7 +4332,7 @@ function elevationsFrom(wp) {
   const all = elevationPlacements(doc.elements, best.w, wp, H, idealCenter);
   if (!all.length) { toast('No walls to project'); renderOptions(); return; }
   const north = northOf(doc);
-  const lives = doc.elements.filter((x) => x.type === 'elev' && (!x.planId || x.planId === doc.id));
+  const lives = doc.elements.filter((x) => x.type === 'elev' && !x.ref && (!x.planId || x.planId === doc.id));
   // (notes show in capitals whatever was typed: compare that way, spaces tidied)
   const titles = new Set(doc.elements.filter((x) => x.type === 'text' && !x.elevOf).map((x) => (x.text || '').toUpperCase().replace(/\s+/g, ' ').trim()).filter((t) => / ELEVATION$/.test(t)));
   const has = (pl) => lives.some((x) => x.d[0] * pl.d[0] + x.d[1] * pl.d[1] > 0.999) || titles.has(`${compass(pl.d, north)} ELEVATION`);
@@ -5682,6 +5778,19 @@ function renderOptionsBar() {
       break;
     case 'select': {
       const sel = selectedElements();
+      if (refCopy) {
+        label('Copy from reference: tap orange lines, or drag a box around them');
+        button(`Copy (${refCopy.picked.size})`, copyFromRef, 'primary');
+        button('Cancel', () => { refCopy = null; renderOptions(); requestRender(); });
+        break;
+      }
+      if (!sel.length && doc && refsOf(doc.elements).length) {
+        const refs = refsOf(doc.elements);
+        button(prefs.showRefs === false ? 'Reference: hidden' : 'Reference: shown', () => { prefs.showRefs = prefs.showRefs === false; savePrefs(); renderOptions(); requestRender(); });
+        button('Copy from reference…', () => { refCopy = { picked: new Set() }; selection.clear(); renderOptions(); requestRender(); });
+        button('Move reference', () => { prefs.showRefs = true; savePrefs(); commit(doc.elements.map((x) => (x.type === 'elev' && x.ref ? { ...x, refLock: false } : x))); selection.clear(); selection.add(refs[0].id); renderOptions(); requestRender(); });
+        button('Remove reference', () => { if (confirm(`Remove the reference elevation${refs.length > 1 ? 's' : ''}? (Your edited elevation stays as it is.)`)) { commit(doc.elements.filter((x) => !(x.type === 'elev' && x.ref))); renderOptions(); } }, 'danger');
+      }
       if (!sel.length) {
         selectMore = false;
         button('Clean up joints', cleanupJoints);
@@ -5752,6 +5861,13 @@ function renderOptionsBar() {
           break;
         }
       }
+      if (sel.length === 1 && types.has('elev') && sel[0].ref) {
+        label('Reference elevation · drag it onto your edited elevation (it snaps when they line up)');
+        button('Lock in place', () => { updateSelected((x) => ({ ...x, refLock: true })); selection.clear(); renderOptions(); toast('Locked: taps now go to your elevation. Copy from reference and the other choices are in the bar when nothing is selected.', 5000); }, 'primary');
+        button('Remove reference', () => { deleteSelection(); renderOptions(); }, 'danger');
+        break;
+      }
+      { const det = sel.find((x) => x.detSrc); if (det) button('Compare with plan', () => compareWithPlan(det.detSrc)); }
       if (sel.length === 1 && types.has('elev')) {
         const e = sel[0], v = elevView(e);
         label(v.missing ? 'Live elevation · its plan drawing is missing' : `${v.title || 'Elevation'} · follows the plan`);
@@ -5767,6 +5883,7 @@ function renderOptionsBar() {
           if (n && n > 0) { prefs.elevH = n; savePrefs(); updateSelected((x) => ({ ...x, H: n })); }
         });
         if ((e.hidden || []).length) button(`Bring back ${e.hidden.length} erased line${e.hidden.length > 1 ? 's' : ''}`, () => updateSelected((x) => ({ ...x, hidden: [] })));
+        button('Use as reference', () => { prefs.showRefs = true; savePrefs(); updateSelected((x) => ({ ...x, ref: true, refLock: false })); renderOptions(); toast('Now drag it onto your edited elevation; it snaps when they line up. Then Lock in place.', 5000); });
         button('Detach…', () => { if (confirm('Turn this elevation into plain lines, each one on its own? It will no longer follow the plan (and Arrange elevations will no longer move it).')) detachElevation(e); });
         label('Tap a wall on it to set its height · draw on it to add detail · erase its lines to hide them');
         break;

@@ -1214,7 +1214,7 @@ function drawEarth(ctx, pts, down, s, lineW) {
 function drawLiveElevations(ctx, elements, s, inkFor, erasingKeys) {
   if (!elevHook.view) return;
   for (const el of elements) {
-    if (el.type !== 'elev') continue;
+    if (el.type !== 'elev' || el.ref) continue; // (a reference elevation: drawn by the app, on screen only)
     const v = elevHook.view(el), ink = inkFor(el.id);
     for (const f of v.fills || []) drawTexture(ctx, f, s, ink); // (stucco walls, under the lines)
     ctx.save();
