@@ -1867,7 +1867,8 @@ function roofTap(wp) {
       }
     }
     // a roof: pick it
-    const hit = roofs.find((r) => roofGeometry(r).inside(wp));
+    // (inside it, or on one of its edges)
+    const hit = roofs.find((r) => roofGeometry(r).inside(wp)) || roofs.find((r) => { const e = roofGeometry(r).eave || []; return closestOnPolyline(wp, [...r.pts, r.pts[0]]).d < R || (e.length > 2 && closestOnPolyline(wp, [...e, e[0]]).d < R); });
     if (hit) { if (hit.id !== roofPick) { roofMixed = roofEdgeMode(hit) === 'mixed' ? hit.id : null; roofTapPar = true; } roofPick = hit.id; roofEdge = null; renderOptions(); requestRender(); return; }
     roofPick = null; roofEdge = null;
   }
