@@ -166,6 +166,7 @@ input[type=number] {
 #color-panel { top: 120px; left: 300px; right: auto; width: 380px; }
 .cp-top { display: flex; gap: 14px; align-items: center; }
 #cp-wheel { width: 220px; height: 220px; border-radius: 50%; touch-action: none; cursor: crosshair; }
+#cp-gray { display: block; width: 100%; height: 28px; margin-top: 6px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.3); touch-action: none; cursor: pointer; }
 .cp-side { display: flex; flex-direction: column; gap: 10px; }
 .cp-side small { color: var(--muted); font-size: 11px; }
 #cp-preview { width: 90px; height: 60px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.3);

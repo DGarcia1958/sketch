@@ -238,8 +238,11 @@
         <small>Drag on the wheel: around = hue, outward = saturation (<span id="cp-sat-v"></span>)</small>
       </div>
     </div>
+    <label>Grays, black to white
+      <canvas id="cp-gray" width="440" height="56"></canvas>
+    </label>
     <label>Lightness <span id="cp-light-v"></span>
-      <div class="row"><input type="range" id="cp-light" min="10" max="90" step="1"></div>
+      <div class="row"><input type="range" id="cp-light" min="0" max="100" step="1"></div>
     </label>
     <label id="cp-alpha-row">Opacity <span id="cp-alpha-v"></span>
       <div class="row"><input type="range" id="cp-alpha" min="5" max="100" step="1"></div>

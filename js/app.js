@@ -2838,6 +2838,11 @@ function syncPicker(redrawWheel) {
   g.beginPath(); g.arc(R + Math.cos(ang) * rad, R + Math.sin(ang) * rad, 7, 0, Math.PI * 2); g.stroke();
   g.strokeStyle = '#000'; g.lineWidth = 1;
   g.beginPath(); g.arc(R + Math.cos(ang) * rad, R + Math.sin(ang) * rad, 8.5, 0, Math.PI * 2); g.stroke();
+  // the gray strip: black to white, marked where the color is a gray
+  { const gc = $('#cp-gray'), gg = gc.getContext('2d'), W = gc.width, H = gc.height;
+    const gr = gg.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#000'); gr.addColorStop(1, '#fff');
+    gg.fillStyle = gr; gg.fillRect(0, 0, W, H);
+    if (picker.s < 0.5) { const x = (picker.l / 100) * W; gg.lineWidth = 4; gg.strokeStyle = picker.l > 50 ? '#000' : '#fff'; gg.strokeRect(x - 7, 3, 14, H - 6); } }
   $('#cp-light').value = picker.l; $('#cp-alpha').value = Math.round(picker.a * 100);
   $('#cp-light-v').textContent = `${picker.l}%`; $('#cp-alpha-v').textContent = `${Math.round(picker.a * 100)}%`;
   $('#cp-sat-v').textContent = `${Math.round(picker.s)}%`;
@@ -2857,6 +2862,12 @@ function syncPicker(redrawWheel) {
   c.addEventListener('pointerdown', (e) => { dragging = true; try { c.setPointerCapture(e.pointerId); } catch (_) {} pick(e); });
   c.addEventListener('pointermove', (e) => { if (dragging) pick(e); });
   c.addEventListener('pointerup', () => { dragging = false; });
+  // grays: a tap or drag on the strip picks a gray (no hue), from black to white
+  { const gc = $('#cp-gray'); let gd = false;
+    const gpick = (e) => { const r = gc.getBoundingClientRect(); picker.s = 0; picker.l = Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * 100); syncPicker(false); };
+    gc.addEventListener('pointerdown', (e) => { gd = true; try { gc.setPointerCapture(e.pointerId); } catch (_) {} gpick(e); });
+    gc.addEventListener('pointermove', (e) => { if (gd) gpick(e); });
+    gc.addEventListener('pointerup', () => { gd = false; }); }
   $('#cp-light').addEventListener('input', (e) => { picker.l = +e.target.value; syncPicker(false); });
   $('#cp-alpha').addEventListener('input', (e) => { picker.a = +e.target.value / 100; syncPicker(false); });
   $('#cp-cancel').addEventListener('click', () => { $('#color-panel').hidden = true; });
