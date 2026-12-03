@@ -82,6 +82,10 @@ function newDoc(name) {
 async function openDoc(d) {
   await loadElevationPlans(d);
   ensureFloors(d);
+  // roof plates are true levels; one given from the main floor (below it, with the main floor at
+  // +100'-0", say) was meant from it
+  { const ml = (d.floors.find((f) => !f.roof) || {}).level || 0;
+    if (ml >= 120 && d.elements.some((e) => e.type === 'roof' && (e.plate ?? 108) < ml - 120)) d.elements = d.elements.map((e) => (e.type === 'roof' && (e.plate ?? 108) < ml - 120 ? { ...e, plate: (e.plate ?? 108) + ml } : e)); }
   doc = d;
   curSheetId = null;
   syncLevelsLabel();
@@ -195,10 +199,10 @@ function checkDecks(before, next) {
   const spots = next.filter((e) => e.type === 'spot');
   const noMark = (e) => { const c = { ...e }; delete c.mark; return JSON.stringify(c); };
   const deckChanged = b.some((e) => e.type === 'patio' && !a.includes(e) && !a.some((x) => x.id === e.id && noMark(x) === noMark(e)));
-  const was = deckChanged ? null : deckProblem(a.filter((e) => e.type === 'patio'), before.filter((e) => e.type === 'spot'), mainLevel());
-  const now = deckProblem(b.filter((e) => e.type === 'patio'), spots, mainLevel());
+  const was = deckChanged ? null : deckProblem(a.filter((e) => e.type === 'patio'), before.filter((e) => e.type === 'spot'));
+  const now = deckProblem(b.filter((e) => e.type === 'patio'), spots);
   if (now && (deckChanged || !was)) {
-    setTimeout(() => alert(`The ground is too close under the deck.\n\n${now.where[0].toUpperCase() + now.where.slice(1)}, the bottom of the deck framing is at ${fmtLevel(now.under)} and the ground is at ${fmtLevel(now.grade)}${spots.length ? '' : ' (with no ground spots, the ground is taken as flat at the main floor)'}: ${now.gap > 0 ? `only ${formatInches(now.gap)} clear` : 'no clearance'}, where it needs ${formatInches(DECK_CLEARANCE)}.\n\nRaise the deck, use a thinner assembly, or lower the ground spots near it.`), 0);
+    setTimeout(() => alert(`The ground is too close under the deck.\n\n${now.where[0].toUpperCase() + now.where.slice(1)}, the bottom of the deck framing is at ${fmtLevel(now.under + mainLevel())} and the ground is at ${fmtLevel(now.grade + mainLevel())}${spots.length ? '' : ' (with no ground spots, the ground is taken as flat at the main floor)'}: ${now.gap > 0 ? `only ${formatInches(now.gap)} clear` : 'no clearance'}, where it needs ${formatInches(DECK_CLEARANCE)}.\n\nRaise the deck, use a thinner assembly, or lower the ground spots near it.`), 0);
   }
 }
 function undo() {
@@ -5795,7 +5799,7 @@ function renderOptionsBar() {
             });
           }
           if (nEave) seg(pitchItems.map(([v, t]) => [String(v), `${t}:12`]), () => String(cur.pitch ?? 4), (v) => { if (+v >= 2) { prefs.roofPitch = +v; savePrefs(); } setR({ pitch: +v, edges: edges.map((x) => { const c = { ...x }; delete c.pitch; return c; }) }); });
-          button(`Plate ${formatInches(cur.plate)}…`, () => { const n = askLevel('Plate height: top of the walls the roof bears on, from the main floor', cur.plate); if (n != null) setR({ plate: n }); });
+          { const dl = mainLevel(); button(`Plate ${formatInches(cur.plate)}${dl ? ` (${fmtLevel(cur.plate - dl)} from FF)` : ''}…`, () => { const n = askLevel(`Plate height: top of the walls the roof bears on, from the main floor (FF ${fmtLevel(dl)})`, cur.plate - dl); if (n != null) setR({ plate: n + dl }); }); }
           seg([6, 8, 10, 12, 14].map((n) => [String(n), `${formatInches(n)} thick`]), () => String(cur.thick ?? 10), (v) => { prefs.roofThick = +v; savePrefs(); setR({ thick: +v }); });
           button('Delete roof', () => { commit(doc.elements.filter((e) => e.id !== cur.id)); roofPick = null; renderOptions(); }, 'danger');
           button('Done', () => { roofPick = null; renderOptions(); requestRender(); });

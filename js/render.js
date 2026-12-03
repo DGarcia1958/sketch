@@ -1200,7 +1200,7 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
     ctx.save();
     ctx.strokeStyle = inkFor(p.id); ctx.lineWidth = Math.min(1.2 / s, 0.6);
     ctx.beginPath(); ctx.arc(p.p[0], p.p[1], r, 0, Math.PI * 2); ctx.moveTo(p.p[0] - r * 1.6, p.p[1]); ctx.lineTo(p.p[0] + r * 1.6, p.p[1]); ctx.moveTo(p.p[0], p.p[1] - r * 1.6); ctx.lineTo(p.p[0], p.p[1] + r * 1.6); ctx.stroke();
-    const text = `GR ${fmtLv(p.z || 0)}`, h = 6;
+    const text = `GR ${fmtLv((p.z || 0) + planDatum)}`, h = 6; // (kept from the main floor; shown as a true level)
     ctx.translate(p.p[0] + r * 1.8, p.p[1] - r * 1.6 - h); strokeText(ctx, text, { h });
     ctx.restore();
   }

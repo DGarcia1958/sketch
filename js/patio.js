@@ -111,7 +111,8 @@ function gradeAt(spots, p) {
 export const DECK_CLEARANCE = 6;
 // The worst place under any deck (round its edges and across it, every foot) where the ground is
 // less than DECK_CLEARANCE below the bottom of its framing: { where, under, grade, gap }, or null.
-export function deckProblem(patios, spots, datum = 0) {
+// (patio levels and ground spots are both given from the main floor)
+export function deckProblem(patios, spots) {
   let worst = null;
   for (const pa of patios) {
     if (pa.kind !== 'deck' || !pa.pts || pa.pts.length < 3) continue;
@@ -124,7 +125,7 @@ export function deckProblem(patios, spots, datum = 0) {
     const xs = P.map((q) => q[0]), ys = P.map((q) => q[1]);
     for (let x = Math.min(...xs) + 6; x < Math.max(...xs); x += 12) for (let y = Math.min(...ys) + 6; y < Math.max(...ys); y += 12) if (inPoly([x, y], P)) pts.push([x, y]);
     for (const p of pts) {
-      const under = patioZ(pa, p) + datum - T, grade = gradeAt(spots, p) ?? datum, gap = under - grade;
+      const under = patioZ(pa, p) - T, grade = gradeAt(spots, p) ?? 0, gap = under - grade;
       if (gap < DECK_CLEARANCE - 0.05 && (!worst || gap < worst.gap)) {
         let where = 'under it';
         if (dr && dr.run > 1) { const f = (p[0] * dr.u[0] + p[1] * dr.u[1] - dr.s0) / dr.run; where = f > 0.8 ? 'at its low side' : f < 0.2 ? 'at its high side' : 'under it'; }
