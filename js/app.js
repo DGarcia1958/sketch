@@ -5352,6 +5352,13 @@ function renderOptionsBar() {
       });
       button('+ Sheet', addSheet);
       if (ss.length > 1) button('Remove sheet', () => { if (!confirm(`Remove sheet ${S.number}? (The drawing itself isn't changed.)`)) return; doc.sheets = ss.filter((x) => x.id !== S.id); curSheetId = null; scheduleSave(); exportReady = null; renderOptions(); showWholePage(); }, 'danger');
+      // the last sheet can't go: it starts over, blank, as a sheet of views below the drawing
+      else button('Start over', () => {
+        if (!confirm(`Clear sheet ${S.number || ''} and start it over? Its views, title and dates go; the drawing itself isn't changed.`)) return;
+        const n0 = { id: S.id, number: S.number || 'SK-1', title: '', title2: '', dates: [], paper: S.paper, orient: S.orient, scale: S.scale === 'fit' ? '1/8' : S.scale, mode: 'views', views: [] };
+        doc.sheets = [n0]; setSheet({ c: sheetSpot(n0) }, n0);
+        curViewId = null; viewPick = null; renderOptions(); showWholePage();
+      }, 'danger');
       // paper, scale, look and title block: in a pop-up
       toolPopButton('export', box);
       if (exportReady) {
