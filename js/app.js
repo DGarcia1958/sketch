@@ -742,6 +742,8 @@ function drawSelection(els) {
   const r = HANDLE_PX / 2 / s;
   for (const h of prefs.tool === 'select' ? selectionHandles(els) : []) {
     ctx.fillStyle = '#ffffff'; ctx.strokeStyle = COLORS.select; ctx.lineWidth = 2 / s;
+    // (the middle of a level's edge, where a corner can be pulled out: a small round one)
+    if (h.ins != null) { ctx.globalAlpha = 0.85; ctx.beginPath(); ctx.arc(h.p[0], h.p[1], r * 0.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.globalAlpha = 1; continue; }
     ctx.beginPath(); ctx.rect(h.p[0] - r, h.p[1] - r, 2 * r, 2 * r); ctx.fill(); ctx.stroke();
   }
   ctx.restore();
@@ -1009,6 +1011,23 @@ function hitCandidates(p, tolPx = 10) {
 }
 
 // Vertices that can be dragged on selected lines/walls.
+// Levels drawn as outlines, reshaped by their corners
+const LEVEL_SHAPES = new Set(['patio', 'zone', 'roof']);
+// A corner added to an outline, after corner i (in the middle of edge i), or corner k taken out: the edges'
+// own settings (a roof's eaves and gables, a patio's high edge) stay with their edges.
+function polyInsert(el, i) {
+  const P = el.pts, b = P[(i + 1) % P.length], out = { ...el, pts: [...P.slice(0, i + 1), [(P[i][0] + b[0]) / 2, (P[i][1] + b[1]) / 2], ...P.slice(i + 1)] };
+  if (el.edges) { const e = P.map((_, k) => el.edges[k]); e.splice(i + 1, 0, e[i] && { ...e[i] }); out.edges = e; }
+  for (const f of ['high', 'low']) if (el[f] != null && el[f] > i) out[f] = el[f] + 1;
+  return out;
+}
+function polyRemove(el, k) {
+  const n = el.pts.length, prev = (k - 1 + n) % n, out = { ...el, pts: el.pts.filter((_, j) => j !== k) };
+  if (el.edges) { const e = el.pts.map((_, j) => el.edges[j]); e.splice(k, 1); out.edges = e; }
+  // (the two edges at it become one: it keeps the settings of the one before)
+  for (const f of ['high', 'low']) if (el[f] != null) { let v = el[f] === k ? prev : el[f]; if (v > k) v -= 1; out[f] = v; }
+  return out;
+}
 function selectionHandles(els) {
   const out = [];
   const byId = byIdMap(els);
@@ -1031,6 +1050,16 @@ function selectionHandles(els) {
         const x = (sx * el.w) / 2, y = (sy * el.d) / 2;
         out.push({ id, fsize: [sx, sy], p: [el.p[0] + x * c - y * sn, el.p[1] + x * sn + y * c] });
       }
+      continue;
+    }
+    // a patio, deck, level zone or roof on its own: its corners to drag, and the middle of each edge to
+    // pull out a new corner
+    if (el && LEVEL_SHAPES.has(el.type) && selection.size === 1 && el.pts && el.pts.length >= 3) {
+      const P = el.pts;
+      P.forEach((q, i) => out.push({ id, idx: i, p: q, poly: true }));
+      // (not where a patio's level marker sits: that's for dragging it along its edge)
+      const pm = el.type === 'patio' ? patioMark(el) : null;
+      P.forEach((q, i) => { const b = P[(i + 1) % P.length], m = [(q[0] + b[0]) / 2, (q[1] + b[1]) / 2]; if (!pm || Math.hypot(m[0] - pm[0], m[1] - pm[1]) * doc.view.scale > 2.5 * HANDLE_PX) out.push({ id, ins: i, p: m, poly: true }); });
       continue;
     }
     if (!el || (el.type !== 'line' && el.type !== 'wall')) continue;
@@ -2974,6 +3003,12 @@ function startSelectDrag(wp, sp) {
   const h = handleAt(sp);
   if (h && h.mull != null) { drag = { kind: 'mull', id: h.id, k: h.mull }; return; }
   if (h && h.fsize) { drag = { kind: 'fsize', id: h.id, s: h.fsize }; return; }
+  if (h && h.poly) {
+    // a level's corner (or a new one, pulled from the middle of an edge)
+    const el = byIdMap().get(h.id);
+    drag = { kind: 'vertex', h: h.ins != null ? { id: h.id, idx: h.ins + 1 } : { id: h.id, idx: h.idx }, ins: h.ins, poly: true, joined: [], start: wp, sctx: buildSnapCtx(new Set([h.id]), el.type) };
+    return;
+  }
   if (h) {
     // Drag a vertex; other ends joined to it come along.
     const el = byIdMap().get(h.id);
@@ -3095,6 +3130,24 @@ function moveSelectDrag(wp, sp) {
     preview = keepJoints(els, els.map((el) => (moving.has(el.id) ? turnElement(el, f) : el)), true);
     return;
   }
+  if (drag.kind === 'vertex' && drag.poly) {
+    let el = byIdMap(els).get(drag.h.id);
+    if (!el) return;
+    if (drag.ins != null) el = polyInsert(el, drag.ins);
+    const sn = freeHeld ? { kind: 'none', point: wp } : snapPoint(wp, drag.sctx, { grid: prefs.mode === 'straight' });
+    const v0 = el.pts[drag.h.idx];
+    const z = stickZero([wp[0] - v0[0], wp[1] - v0[1]], drag.stick || (drag.stick = {}));
+    let q = sn.kind !== 'none' ? sn.point : [v0[0] + z[0], v0[1] + z[1]];
+    q = [z[0] === 0 ? v0[0] : q[0], z[1] === 0 ? v0[1] : q[1]];
+    drag.d = [q[0] - v0[0], q[1] - v0[1]];
+    let out = { ...el, pts: el.pts.map((p, j) => (j === drag.h.idx ? q : p)) };
+    // dropped on the corner next to it: that corner goes (an outline keeps three at least)
+    const n = out.pts.length, k = drag.h.idx, nb = [(k + n - 1) % n, (k + 1) % n].find((j) => dist(out.pts[j], q) * doc.view.scale < HANDLE_PX);
+    drag.merge = nb != null && n > 3;
+    if (drag.merge) out = polyRemove(out, k);
+    preview = els.map((x) => (x.id === out.id ? out : x));
+    requestRender(); return;
+  }
   if (drag.kind === 'vertex') {
     const sn = freeHeld ? { kind: 'none', point: wp } : snapPoint(wp, drag.sctx, { grid: prefs.mode === 'straight' });
     const v0 = byIdMap(els).get(drag.h.id).pts[drag.h.idx];
@@ -3203,6 +3256,8 @@ function rotateHandle(els) {
   const byId = byIdMap(els);
   const sel = [...selection].map((id) => byId.get(id)).filter(Boolean);
   if (!sel.length || sel.every((e) => e.type === 'opening' || e.type === 'area')) return null;
+  // (nor for levels on their own: patios, decks, level zones, roofs and their markers; reshape them by their corners)
+  if (sel.every((e) => LEVEL_SHAPES.has(e.type) || e.type === 'spot' || e.type === 'flmark')) return null;
   // while rotating, keep the handle where it started
   if (drag && drag.kind === 'rotate' && drag.handle) return drag.handle;
   const b = unionBounds(sel.map((e) => elementBounds(e, byId)));
