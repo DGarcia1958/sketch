@@ -102,13 +102,13 @@ export function renderPage(elements, opts, bounds) {
     ctx.save();
     ctx.beginPath(); ctx.rect(L.win.x * dpi, L.win.y * dpi, L.win.w * dpi, L.win.h * dpi); ctx.clip();
     ctx.setTransform(s, 0, 0, s, ox, oy);
-    if (opts.grid) {
+    if (opts.noMain) { /* a sheet of views only: no window onto the drawing */ } else if (opts.grid) {
       drawGrid(ctx, { scale: s, ox, oy }, cv.width, cv.height, { ox: 0, oy: 0, angle: 0 }, opts.spacing || 12,
         { minor: COLORS.gridMinor, major: COLORS.gridMajor, lw: m });
     }
     // Dimension text, arrowheads and gaps are sized to the drawing (like notes), as they
     // would look on a 1/4" = 1'-0" sheet; line weights stay as on screen.
-    drawElements(ctx, elements, { scale: s / (m * wf), annoScale: (dpi / 48) / m, style: opts.draw.style, joints: opts.draw.joints, overshootPx: opts.draw.overshootPx, wallWeight: opts.draw.wallWeight, hideSpots: opts.draw.hideSpots, hideSlopes: opts.draw.hideSlopes, roofView: opts.roofView || 'outline' });
+    if (!opts.noMain) drawElements(ctx, elements, { scale: s / (m * wf), annoScale: (dpi / 48) / m, style: opts.draw.style, joints: opts.draw.joints, overshootPx: opts.draw.overshootPx, wallWeight: opts.draw.wallWeight, hideSpots: opts.draw.hideSpots, hideSlopes: opts.draw.hideSlopes, roofView: opts.roofView || 'outline' });
     ctx.restore();
     // views: other areas of the drawing, each at its own scale, in boxes on the sheet
     for (const v of opts.views || []) {
@@ -141,7 +141,7 @@ export function drawPageDecor(ctx, L, opts) {
   // detail bubbles over the plan (in the drawing window, so they read on its colour)
   const wink = opts.style === 'white' ? '#111111' : 'rgba(255,255,255,0.92)';
   const wbg = opts.style === 'white' ? '#ffffff' : COLORS.bg;
-  for (const c of opts.callouts || []) callout(ctx, L, opts, c, wink, wbg);
+  for (const H of calloutHosts(L, opts)) for (const c of opts.callouts || []) if (c.id !== H.id && c.R < H.R) callout(ctx, L, H, opts, c, wink, wbg);
   ctx.strokeStyle = ink; ctx.fillStyle = ink;
   for (const v of opts.views || []) if (v.title) viewTitle(ctx, v, L, opts);
   ctx.restore();
@@ -208,23 +208,34 @@ function viewTitle(ctx, v, L, opts) {
 // on below. The tag sits off the bubble's top-right corner unless dragged (tagd: paper inches).
 export const TAG_OFF = [0.35, -0.3];
 const TAG = { r: 0.21, nh: 0.1, sh: 0.075, rad: 0.15, off: TAG_OFF };
-export function calloutGeom(L, c) {
-  const P = (x, y) => [L.win.x + (x - L.frame.x0) / L.R, L.win.y + (y - L.frame.y0) / L.R];
+// Where the drawing shows on a sheet at a smaller scale than a detail's (so it can carry the
+// detail's bubble): the sheet's window, and each of its views. R: its scale; (wx0, wy0) in the
+// drawing lands at (px, py) on the paper; clip: its box on the paper.
+export function calloutHosts(L, opts) {
+  const hs = opts.noMain ? [] : [{ id: null, R: L.R, wx0: L.frame.x0, wy0: L.frame.y0, px: L.win.x, py: L.win.y, clip: L.win }];
+  for (const v of opts.views || []) { const b = viewBox(v); hs.push({ id: v.id, R: b.R, wx0: v.src.x0, wy0: v.src.y0, px: b.x, py: b.y, clip: { x: b.x, y: b.y, w: b.w, h: b.h } }); }
+  return hs;
+}
+export function calloutGeom(H, c) {
+  const P = (x, y) => [H.px + (x - H.wx0) / H.R, H.py + (y - H.wy0) / H.R];
   const [x0, y0] = P(c.src.x0, c.src.y0), [x1, y1] = P(c.src.x1, c.src.y1);
   const d = c.tagd || TAG.off;
   return { x0, y0, x1, y1, rad: Math.min(TAG.rad, (x1 - x0) / 2, (y1 - y0) / 2), tc: [x1 + d[0], y0 + d[1]], r: TAG.r };
 }
-function callout(ctx, L, opts, c, ink, bg) {
-  const g = calloutGeom(L, c), W = L.win;
-  if (g.x1 < W.x || g.x0 > W.x + W.w || g.y1 < W.y || g.y0 > W.y + W.h) return; // (not on this sheet)
+function callout(ctx, L, H, opts, c, ink, bg) {
+  const g = calloutGeom(H, c), C = H.clip, W = L.win;
+  if (g.x1 < C.x || g.x0 > C.x + C.w || g.y1 < C.y || g.y0 > C.y + C.h) return; // (not in what this shows)
   const lf = lineFactor(L.R, opts.lines);
   ctx.save();
-  ctx.beginPath(); ctx.rect(W.x, W.y, W.w, W.h); ctx.clip();
   ctx.strokeStyle = ink; ctx.fillStyle = ink; ctx.lineCap = 'butt';
-  // the bubble
+  // the bubble (inside what shows it)
+  ctx.save();
+  ctx.beginPath(); ctx.rect(C.x, C.y, C.w, C.h); ctx.clip();
   ctx.lineWidth = (LINE_WEIGHTS.fine / 96) * lf; ctx.setLineDash([0.1, 0.06]);
   ctx.beginPath(); ctx.roundRect(g.x0, g.y0, g.x1 - g.x0, g.y1 - g.y0, g.rad); ctx.stroke();
-  ctx.setLineDash([]);
+  ctx.restore();
+  // the leader and tag (anywhere in the drawing window)
+  ctx.beginPath(); ctx.rect(W.x, W.y, W.w, W.h); ctx.clip();
   // the leader: from the nearest point of the bubble to the tag
   const [tx, ty] = g.tc, cl = (a, lo, hi) => Math.max(lo, Math.min(hi, a));
   const qx = cl(tx, g.x0 + g.rad, g.x1 - g.rad), qy = cl(ty, g.y0 + g.rad, g.y1 - g.rad);

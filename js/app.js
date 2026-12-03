@@ -14,7 +14,7 @@ import { roofGeometry, edgeKind, roofPlanLines } from './roof.js';
 import { defaultLowEdge, patioLowZ, patioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
 import { WINDOW_STYLES, DOOR_STYLES, mullionAlong } from './estyles.js';
 import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
-import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox, viewTitleBox, calloutGeom, TAG_OFF } from './export.js';
+import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox, viewTitleBox, calloutGeom, calloutHosts, TAG_OFF } from './export.js';
 import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
 import { saveDrawing, getDrawing, deleteDrawing, listDrawings, requestPersistence } from './store.js';
@@ -595,11 +595,13 @@ function render() {
     const paper = prefs.export.style !== 'blueprint'; // White and Blue on white print on white paper
     ctx.beginPath(); ctx.rect(px0, py0, pW, pH); ctx.rect(f.x0, f.y0, f.x1 - f.x0, f.y1 - f.y0);
     ctx.fillStyle = paper ? 'rgba(250,250,247,0.96)' : COLORS.bg; ctx.fill('evenodd');
+    // (a sheet of views only covers the drawing under it)
+    if (viewsOnly(curSheet())) { ctx.fillStyle = prefs.export.style === 'white' ? '#ffffff' : COLORS.bg; ctx.fillRect(f.x0, f.y0, f.x1 - f.x0, f.y1 - f.y0); }
+    drawSheetViews(L, els);
     ctx.save();
     ctx.translate(px0, py0); ctx.scale(R, R);
     drawPageDecor(ctx, L, sheetDecor(curSheet()));
     ctx.restore();
-    drawSheetViews(L, els);
     // the other sheets: outlined, with their numbers (tap one to set it up)
     for (const o of sheetsOf()) {
       if (o.id === curSheet().id) continue;
@@ -1124,7 +1126,8 @@ canvas.addEventListener('pointerdown', (e) => {
       // a view: its box on the sheet moves it on the paper; the outline of its area moves what it shows
       { const L0 = exportLayout(), vs = curSheet().views || [];
         // a detail bubble's tag drags on its own (any sheet's view whose bubble shows here)
-        const onTag = sheetCallouts().reverse().find((c) => { const g = calloutGeom(L0, c); return inRect(wp, paperRectOnSheet({ x: g.tc[0] - g.r, y: g.tc[1] - g.r, w: 2 * g.r, h: 2 * g.r }, L0)); });
+        const hosts = calloutHosts(L0, { views: vs, noMain: viewsOnly(curSheet()) });
+        const onTag = sheetCallouts().reverse().find((c) => hosts.some((H) => { if (c.id === H.id || c.R >= H.R) return false; const g = calloutGeom(H, c); return inRect(wp, paperRectOnSheet({ x: g.tc[0] - g.r, y: g.tc[1] - g.r, w: 2 * g.r, h: 2 * g.r }, L0)); }));
         if (onTag) { if (vs.some((v) => v.id === onTag.id) && curViewId !== onTag.id) { curViewId = onTag.id; renderOptions(); } drag = { kind: 'viewTag', id: onTag.id, start: wp, d0: onTag.tagd || TAG_OFF, R: L0.R }; requestRender(); break; }
         // a view's title drags on its own
         const onTitle = [...vs].reverse().find((v) => v.title && inRect(wp, paperRectOnSheet(viewTitleBox(v), L0)));
@@ -4793,7 +4796,7 @@ TOOL_POPS.export = {
     if (doc.elements.some((e) => e.type === 'roof') && !sheetFloor(S).roof) section(`Roof (sheet ${S.number || ''})`).seg([['outline', 'Overhang dashed'], ['full', 'Roof plan'], ['none', 'None']], () => S.roofView || 'outline', (v) => { setSheet({ roofView: v }); renderOptions(); requestRender(); });
     section(`Paper (sheet ${S.number || ''})`).seg(Object.entries(PAPERS).map(([k, p]) => [k, p.name]), () => S.paper, setS('paper'));
     section('Orientation').seg([['landscape', 'Landscape'], ['portrait', 'Portrait']], () => S.orient, setS('orient'));
-    section('Scale').seg([['1/8', '⅛"'], ['3/16', '³⁄₁₆"'], ['1/4', '¼"'], ['3/8', '⅜"'], ['1/2', '½"'], ['fit', 'Fit']], () => S.scale, (v) => { setS('scale')(v); showWholePage(); });
+    section(viewsOnly(S) ? 'Notes & line weights sized as at' : 'Scale').seg([['1/8', '⅛"'], ['3/16', '³⁄₁₆"'], ['1/4', '¼"'], ['3/8', '⅜"'], ['1/2', '½"'], ['fit', 'Fit']], () => S.scale, (v) => { setS('scale')(v); showWholePage(); });
     section('Look (all sheets)').seg([['white', 'White'], ['panel', 'Blue on white'], ['blueprint', 'Blueprint']], () => E.style, set('style'));
     section('Lines').seg([['light', 'Light'], ['normal', 'Normal'], ['bold', 'Bold']], () => E.lines || 'normal', set('lines'));
     const show = section('Show');
@@ -4961,7 +4964,9 @@ let curSheetId = null;
 function sheetsOf() {
   if (!doc.sheets || !doc.sheets.length) {
     const E = prefs.export;
-    doc.sheets = [{ id: uid(), number: 'A-101', title: doc.sheetTitle || doc.name || '', paper: E.paper, orient: E.orient, scale: E.scale, c: exportC }];
+    const s0 = { id: uid(), number: 'A-101', title: doc.sheetTitle || doc.name || '', paper: E.paper, orient: E.orient, scale: E.scale === 'fit' ? '1/8' : E.scale, mode: 'views', views: [] };
+    doc.sheets = [s0];
+    s0.c = sheetSpot(s0);
   }
   return doc.sheets;
 }
@@ -4987,7 +4992,32 @@ function setView(id, patch) {
 function numberedViews(S) { return (S.views || []).map((v, i) => ({ ...v, num: v.num || String(i + 1) })); }
 // every view's bubble, for the plan on whichever sheet shows its area
 function sheetCallouts() {
-  return sheetsOf().flatMap((S) => numberedViews(S).filter((v) => v.bubble !== false).map((v) => ({ id: v.id, src: v.src, num: v.num, sheetNo: S.number, tagd: v.tagd })));
+  return sheetsOf().flatMap((S) => numberedViews(S).filter((v) => v.bubble !== false).map((v) => ({ id: v.id, src: v.src, num: v.num, sheetNo: S.number, tagd: v.tagd, R: viewBox(v).R })));
+}
+// A sheet of views only: no window onto the drawing; every drawing on it (the plan too) is a view.
+// It sits off to the side of the drawing.
+const viewsOnly = (S) => S.mode === 'views';
+// a place for a sheet of views: in a row below the drawing, after the others there
+function sheetSpot(S) {
+  const b = drawingBounds(doc.elements) || { x0: 0, y0: 0, x1: 0, y1: 0 };
+  const L = pageLayout({ ...prefs.export, paper: S.paper, orient: S.orient, scale: S.scale === 'fit' ? '1/8' : S.scale, c: [0, 0] }, null);
+  let x = b.x0;
+  for (const o of sheetsOf()) if (o.id !== S.id && viewsOnly(o)) { const r = sheetRect(exportLayout(o)); x = Math.max(x, r.x0 + r.w + 48); }
+  const top = b.y1 + 240;
+  return [x + (L.win.x + L.win.w / 2) * L.R, top + (L.win.y + L.win.h / 2) * L.R];
+}
+// Turns a sheet's window onto the drawing into a view at the same scale and in the same place on the
+// paper, so it prints as before; the sheet then holds views only and moves off the drawing.
+function sheetToViews(S = curSheet()) {
+  if (S.scale === 'fit' || !VIEW_SCALES.some(([k]) => k === S.scale)) { toast('Pick a scale for this sheet first (in Sheet setup), then try again'); return; }
+  const L = exportLayout(S), f = L.frame;
+  const v = { id: uid(), scale: S.scale, src: { x0: f.x0, y0: f.y0, x1: f.x1, y1: f.y1 }, x: L.win.x, y: L.win.y, bubble: false };
+  // (numbered first; the details already on it count on from there)
+  const views = [{ ...v, num: '1' }, ...(S.views || []).map((x, i) => ({ ...x, num: x.num || String(i + 2) }))];
+  setSheet({ mode: 'views', views }, S);
+  setSheet({ c: sheetSpot(sheetsOf().find((x) => x.id === S.id)) }, sheetsOf().find((x) => x.id === S.id));
+  curViewId = v.id; renderOptions(); showWholePage();
+  toast('The plan is now view 1 on this sheet, and the sheet has moved below the drawing. Use New area… to fit the view to just the plan, and Title… to name it.', 7000);
 }
 // A view's box on the sheet, in the drawing's units (where the sheet lies over the drawing)
 function viewRectOnSheet(v, L = exportLayout()) {
@@ -5018,7 +5048,7 @@ function addView(src) {
   // a view only helps at a larger scale than the sheet's own: at the same scale or smaller, an area
   // the sheet already shows would just appear twice
   const f = L.frame, inside = src.x0 < f.x1 && src.x1 > f.x0 && src.y0 < f.y1 && src.y1 > f.y0;
-  if (viewBox(v0).R >= L.R && inside) {
+  if (!viewsOnly(S) && viewBox(v0).R >= L.R && inside) {
     toast(`That area is already on this sheet at ${S.scale === 'fit' ? 'its scale' : SCALES[S.scale].label}. A view is for showing part of the drawing larger, like a detail: draw a smaller box around just that part.`, 6000);
     return false;
   }
@@ -5072,11 +5102,14 @@ scaleHook.at = (p) => {
 };
 function sheetScaleAt(p) {
   const ss = sheetsOf();
-  // in an area a view shows: that view's scale
+  // in an area a view shows: that view's scale (the smallest such area: a detail inside the plan's)
+  let best = null, ba = Infinity;
   for (const x of ss) for (const v of x.views || []) {
-    if (p[0] >= v.src.x0 && p[0] <= v.src.x1 && p[1] >= v.src.y0 && p[1] <= v.src.y1) return { R: viewBox(v).R, label: SCALES[v.scale].label.toUpperCase() };
+    const a = (v.src.x1 - v.src.x0) * (v.src.y1 - v.src.y0);
+    if (p[0] >= v.src.x0 && p[0] <= v.src.x1 && p[1] >= v.src.y0 && p[1] <= v.src.y1 && a < ba) { best = v; ba = a; }
   }
-  const s = ss.find((x) => { const f = exportLayout(x).frame; return p[0] >= f.x0 && p[0] <= f.x1 && p[1] >= f.y0 && p[1] <= f.y1; }) || curSheet();
+  if (best) return { R: viewBox(best).R, label: SCALES[best.scale].label.toUpperCase() };
+  const s = ss.find((x) => { if (viewsOnly(x)) return false; const f = exportLayout(x).frame; return p[0] >= f.x0 && p[0] <= f.x1 && p[1] >= f.y0 && p[1] <= f.y1; }) || curSheet();
   const L = exportLayout(s);
   return { R: L.R, label: s.scale === 'fit' ? 'NOT TO SCALE' : SCALES[s.scale].label.toUpperCase() };
 }
@@ -5086,16 +5119,19 @@ function sheetElements(s) {
   return [...doc.floorEls[s.floor], ...doc.elements.filter(isGlobal)];
 }
 function exportLayout(s = curSheet()) {
-  return pageLayout({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, c: s.c }, drawingBounds(doc.elements));
+  return pageLayout({ ...prefs.export, paper: s.paper, orient: s.orient, scale: sheetScale(s), c: s.c }, drawingBounds(doc.elements));
 }
 // What goes in a sheet's title block.
-const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, roofView: sheetRoofView(s), name: doc.name, title_text: s.title || (s.title2 ? '' : doc.name), title2: s.title2 || '', sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, views: numberedViews(s), callouts: sheetCallouts(), north: doc.north });
+// (a sheet of views has no fitted window: its scale only sets its line weights and text sizes)
+const sheetScale = (s) => (viewsOnly(s) && s.scale === 'fit' ? '1/8' : s.scale);
+const sheetDecor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: sheetScale(s), roofView: sheetRoofView(s), name: doc.name, title_text: s.title || (s.title2 ? '' : doc.name), title2: s.title2 || '', sheetNo: s.number, dates: (s.dates || []).filter(Boolean).length ? s.dates : null, views: numberedViews(s), callouts: sheetCallouts(), noMain: viewsOnly(s), north: doc.north });
 // A new sheet like the current one, placed just to its right.
 function addSheet() {
   const s = curSheet(), L = exportLayout(s), w = sheetRect(L).w + 24; // the next sheet, 2' along
   const ss = sheetsOf();
   const num = (() => { const m = /^(.*?)(\d+)$/.exec(s.number || ''); return m ? `${m[1]}${+m[2] + 1}` : `A-${100 + ss.length + 1}`; })();
-  const n = { ...s, id: uid(), number: num, title: '', c: [L.c[0] + w, L.c[1]], scale: s.scale === 'fit' ? '1/4' : s.scale };
+  const n0 = { ...s, id: uid(), number: num, title: '', title2: '', dates: [], views: [], mode: 'views', scale: s.scale === 'fit' ? '1/8' : s.scale };
+  void w; const n = { ...n0, c: sheetSpot(n0) };
   doc.sheets = [...ss, n]; curSheetId = n.id; scheduleSave(); exportReady = null;
   renderOptions(); showWholePage();
 }
@@ -5372,6 +5408,7 @@ function renderOptionsBar() {
         break;
       }
       button('+ View', () => { viewPick = {}; curViewId = null; renderOptions(); requestRender(); });
+      if (!viewsOnly(S) && S.scale !== 'fit') button('Make the plan a view', () => sheetToViews());
       const L = exportLayout(), b = drawingBounds(doc.elements);
       const outside = b && (b.x0 < L.frame.x0 || b.y0 < L.frame.y0 || b.x1 > L.frame.x1 || b.y1 > L.frame.y1);
       label(exportReady ? (exportReady.kind === 'print' ? 'Ready: for exact scale, print at 100% (no "fit to page")' : 'Ready: tap Save, then choose where it goes')
