@@ -1125,6 +1125,9 @@ function drawScaleBars(ctx, elements, s, inkFor) {
   }
 }
 // Level zones (dashed, with their floor level) and ground spots (a target with the ground level).
+// The main floor's level (+100'-0", say): patio levels are kept from it, and shown with it added.
+let planDatum = 0;
+export function setPlanDatum(n) { planDatum = n || 0; }
 const fmtLv = (n) => { const neg = n < -0.01, q = Math.round(Math.abs(n) * 4) / 4, ft = Math.floor(q / 12), inch = +(q - ft * 12).toFixed(2); return `${neg ? '-' : n > 0.01 ? '+' : ''}${ft}'-${inch}"`; };
 // A level marker: a small target, quarters filled, with its level beside it (sized to the
 // drawing, as S notes are: 6" letters)
@@ -1166,7 +1169,7 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
     const put = (t, at, dy = 0) => { ctx.save(); ctx.translate(at[0] - measureText(t, h).w / 2, at[1] + dy); strokeText(ctx, t, { h }); ctx.restore(); };
     ctx.globalAlpha = 0.9;
     // its level marker: a small target, with the level of its top there
-    levelTarget(ctx, patioMark(pa), fmtLv(patioZ(pa, patioMark(pa))), s);
+    levelTarget(ctx, patioMark(pa), fmtLv(patioZ(pa, patioMark(pa)) + planDatum), s);
     if (!dr || hideSlopes) { ctx.restore(); continue; } // (slope arrows and notes: hidden on request)
     // the arrow: through the middle, down the slope, about a third of the way across
     const L = Math.max(24, Math.min(72, dr.run / 3)), u = dr.u;
@@ -1176,7 +1179,7 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
     ctx.moveTo(b[0] - u[0] * k - u[1] * k * 0.6, b[1] - u[1] * k + u[0] * k * 0.6); ctx.lineTo(...b); ctx.lineTo(b[0] - u[0] * k + u[1] * k * 0.6, b[1] - u[1] * k - u[0] * k * 0.6);
     ctx.stroke();
     put(`${slopeTxt(pa.slope)}"/FT`, [c[0] - u[1] * h * 1.2, c[1] + u[0] * h * 1.2], h * 0.5);
-    put(fmtLv(patioLowZ(pa)), [b[0] + u[0] * h * 1.4, b[1] + u[1] * h * 1.4], h * 0.5);
+    put(fmtLv(patioLowZ(pa) + planDatum), [b[0] + u[0] * h * 1.4, b[1] + u[1] * h * 1.4], h * 0.5);
     ctx.restore();
   }
   for (const p of elements) {

@@ -121,12 +121,12 @@ export const DEFAULT_LOOK = {
 export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter, look = DEFAULT_LOOK, site = null, opts = {}) {
   look = { ...DEFAULT_LOOK, ...look };
   // Heights are worked out from the main floor (at 0 here) whatever level it's given (a 100'-0" datum,
-  // say): every level, ground spot, roof plate and patio is taken relative to it, and the notes add it back.
+  // say): every level, ground spot and roof plate is taken relative to it (patios are already given from it), and the notes add it back.
   const datum = (site && site.floors && site.floors.length && site.floors[0].level) || 0;
   const floors = site && site.floors && site.floors.length ? site.floors.map((f) => (datum ? { ...f, level: (f.level || 0) - datum } : f)) : [{ id: 'f1', name: 'Main', level: 0, height: null, elements }];
   const spots = ((site && site.spots) || []).map((s) => (datum ? { ...s, z: (s.z || 0) - datum } : s));
   const roofs = ((site && site.roofs) || []).filter((r) => r.pts && r.pts.length >= 3).map((r) => (datum ? { ...r, plate: (r.plate ?? 108) - datum } : r));
-  const patios = ((site && site.patios) || []).filter((r) => r.pts && r.pts.length >= 3).map((r) => (datum ? { ...r, level: (r.level || 0) - datum } : r));
+  const patios = ((site && site.patios) || []).filter((r) => r.pts && r.pts.length >= 3);
   const fmt = (n) => fmtIn(n + datum);
   const slabs = patios.filter((p) => p.kind !== 'deck'); // (on the ground: walls stand on them; decks stand clear)
   elements = floors.flatMap((f) => f.elements);

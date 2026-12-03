@@ -11,13 +11,17 @@ const signedArea = (P) => { let a = 0; for (let i = 0; i < P.length; i++) { cons
 // The way it drains (a unit vector in the plan, out across its low edge), and where it's highest along that.
 export function patioDrain(pa) {
   const P = pa.pts, n = P.length;
-  if (!(pa.slope > 0) || pa.low == null || pa.low >= n) return null;
-  const a = P[pa.low], b = P[(pa.low + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  // the slope runs square to one edge: away from its high edge (by the house; it may end in a point,
+  // as a triangle does), or, for older patios, toward its low edge
+  const hi = pa.high != null && pa.high < n, e = hi ? pa.high : pa.low;
+  if (!(pa.slope > 0) || e == null || e >= n) return null;
+  const a = P[e], b = P[(e + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
   const t = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
   // outward: to the right of the edge for a counter-clockwise outline (y down: signed area < 0), else the left
   let u = signedArea(P) < 0 ? [t[1], -t[0]] : [-t[1], t[0]];
   const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   if (inPoly([mid[0] + u[0], mid[1] + u[1]], P)) u = [-u[0], -u[1]];
+  if (hi) u = [-u[0], -u[1]]; // (down the slope: inward from the high edge)
   const s0 = Math.min(...P.map((q) => q[0] * u[0] + q[1] * u[1]));
   const s1 = Math.max(...P.map((q) => q[0] * u[0] + q[1] * u[1]));
   return { u, s0, run: s1 - s0 };
@@ -51,6 +55,20 @@ export function patioAt(patios, p) {
   for (const pa of patios) if (pa.pts && pa.pts.length >= 3 && inPoly(p, pa.pts)) { const t = patioZ(pa, p); if (z == null || t > z) z = t; }
   return z;
 }
+// For a new patio: its high edge: the one nearest the walls (along the house).
+export function defaultHighEdge(pts, walls) {
+  const segs = walls.flatMap((w) => w.pts.slice(1).map((q, k) => [w.pts[k], q]));
+  if (!segs.length) return 0;
+  const dSeg = (p, a, b) => { const v = [b[0] - a[0], b[1] - a[1]], L2 = v[0] * v[0] + v[1] * v[1] || 1; const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * v[0] + (p[1] - a[1]) * v[1]) / L2)); return Math.hypot(p[0] - a[0] - v[0] * t, p[1] - a[1] - v[1] * t); };
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    // (its middle and quarter points, so a long edge along the house wins over a short one near a corner)
+    const d = [0.25, 0.5, 0.75].reduce((m, f) => m + Math.min(...segs.map(([p, q]) => dSeg([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], p, q))), 0) / 3 - L * 1e-3;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
 // For a new patio: the edge it should drain toward: the one farthest from the walls (away from the house).
 export function defaultLowEdge(pts, walls) {
   const segs = walls.flatMap((w) => w.pts.slice(1).map((q, k) => [w.pts[k], q]));
@@ -68,7 +86,7 @@ export function defaultLowEdge(pts, walls) {
 // Ground level at a plan point from the spot elevations (as the elevations work it out: smooth
 // between the spots, each weighted by nearness; with none, flat at the main floor).
 function gradeAt(spots, p) {
-  if (!spots || !spots.length) return 0;
+  if (!spots || !spots.length) return null;
   let wsum = 0, zsum = 0;
   for (const s of spots) { const d2 = (s.p[0] - p[0]) ** 2 + (s.p[1] - p[1]) ** 2; if (d2 < 0.01) return s.z; const w = 1 / d2; wsum += w; zsum += w * s.z; }
   return zsum / wsum;
@@ -77,7 +95,7 @@ function gradeAt(spots, p) {
 export const DECK_CLEARANCE = 6;
 // The worst place under any deck (round its edges and across it, every foot) where the ground is
 // less than DECK_CLEARANCE below the bottom of its framing: { where, under, grade, gap }, or null.
-export function deckProblem(patios, spots) {
+export function deckProblem(patios, spots, datum = 0) {
   let worst = null;
   for (const pa of patios) {
     if (pa.kind !== 'deck' || !pa.pts || pa.pts.length < 3) continue;
@@ -90,7 +108,7 @@ export function deckProblem(patios, spots) {
     const xs = P.map((q) => q[0]), ys = P.map((q) => q[1]);
     for (let x = Math.min(...xs) + 6; x < Math.max(...xs); x += 12) for (let y = Math.min(...ys) + 6; y < Math.max(...ys); y += 12) if (inPoly([x, y], P)) pts.push([x, y]);
     for (const p of pts) {
-      const under = patioZ(pa, p) - T, grade = gradeAt(spots, p), gap = under - grade;
+      const under = patioZ(pa, p) + datum - T, grade = gradeAt(spots, p) ?? datum, gap = under - grade;
       if (gap < DECK_CLEARANCE - 0.05 && (!worst || gap < worst.gap)) {
         let where = 'under it';
         if (dr && dr.run > 1) { const f = (p[0] * dr.u[0] + p[1] * dr.u[1] - dr.s0) / dr.run; where = f > 0.8 ? 'at its low side' : f < 0.2 ? 'at its high side' : 'under it'; }
