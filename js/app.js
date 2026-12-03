@@ -11,7 +11,7 @@ import {
   elementBounds, unionBounds, transformElement, translateFn, rotateFn, uprightText, textUpsideDown, elevHook, scaleHook, planRefMatrix,
 } from './model.js';
 import { computeRoom } from './fill.js';
-import { roofGeometry, edgeKind, roofPlanLines } from './roof.js';
+import { roofGeometry, edgeKind, roofPlanLines, setRoofWalls } from './roof.js';
 import { defaultHighEdge, patioLowZ, patioMark, onPatioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
 import { WINDOW_STYLES, DOOR_STYLES, mullionAlong } from './estyles.js';
 import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
@@ -323,6 +323,7 @@ function render() {
   }
   if (!exporting) drawRefElevations(els);
   setPlanDatum(mainLevel());
+  setRoofWalls(planWalls());
   drawElements(ctx, els, {
     scale: exporting ? 96 / (lineFactor(pL.R, prefs.export.lines) * pL.R) : v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, dimmed: erasing,
     hideSpots: prefs.showSpots === false && !groundPick,
@@ -4009,6 +4010,20 @@ function placeFloorMark(wp) {
 }
 let zoneMode = false; // the Area tool is drawing a level zone
 // The main floor's level (+100'-0", say): patio levels are kept from it, and shown with it added.
+// Every floor's walls (for parapets: as thick as the wall under them); the same list while nothing changes
+let planWallsMemo = { els: null, fe: null, out: [] };
+function planWalls() {
+  const m = planWallsMemo;
+  if (m.els === doc.elements && m.fe === doc.floorEls) return m.out;
+  const out = [];
+  for (const f of doc.floors) {
+    if (f.roof) continue;
+    const els = f.id === doc.curFloor ? doc.elements : (doc.floorEls && doc.floorEls[f.id]) || [];
+    for (const e of els) if (e.type === 'wall') out.push(e);
+  }
+  planWallsMemo = { els: doc.elements, fe: doc.floorEls, out };
+  return out;
+}
 function mainLevel() { return doc && doc.floors ? (doc.floors.find((f) => !f.roof) || {}).level || 0 : 0; }
 // A patio's level: asked as up or down from the main floor, which is named, true level and all
 const askPatioLevel = (cur) => askLevel(`Top of the patio at its high side (along the house): how far above or below the main floor, FF ${fmtLevel(mainLevel())}? (e.g. -6" for 6" below)`, cur);

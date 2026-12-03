@@ -9,6 +9,8 @@
 // roof there. With no eave edges the roof is flat; with one, it slopes up from that (low) edge.
 // Overlapping roofs make an L, a T and so on: the higher one shows where they overlap (valleys).
 
+import { wallCenter } from './model.js';
+
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
 const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
@@ -16,7 +18,31 @@ const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
 // An edge's settings (edges saved before 'kind' existed say gable: true).
 export const edgeKind = (e) => (e && (e.kind || (e.gable ? 'gable' : 'eave'))) || 'eave';
 
-const geoCache = new WeakMap();
+let geoCache = new WeakMap();
+// The plan's walls (every floor's): a parapet is the wall it stands on carried up, as thick as it is
+let roofWalls = [];
+export function setRoofWalls(walls) { if (walls !== roofWalls) { roofWalls = walls || []; geoCache = new WeakMap(); } }
+export const PARAPET_T = 8; // (where no wall is found under a parapet edge)
+// The thickness of the wall under a roof edge (its outside face on the plate line, the wall inside it):
+// the one along most of the edge, or null
+function wallUnder(A, B, nin, c) {
+  const v = sub(B, A), L = Math.hypot(v[0], v[1]) || 1, t = [v[0] / L, v[1] / L];
+  let best = null, bestLen = 0;
+  for (const w of roofWalls) {
+    if (!w.pts || !(w.thick > 0)) continue;
+    const C = wallCenter(w);
+    for (let k = 1; k < C.length; k++) {
+      const a = C[k - 1], b = C[k], u = sub(b, a), Lu = Math.hypot(u[0], u[1]);
+      if (Lu < 1 || Math.abs(cross(t, u)) / Lu > 0.05) continue; // (parallel to the edge)
+      // its centreline half its thickness inside the plate line
+      const da = dot(nin, a) - c, db = dot(nin, b) - c;
+      if (Math.abs(da - w.thick / 2) > 1.5 || Math.abs(db - w.thick / 2) > 1.5) continue;
+      const sa = dot(sub(a, A), t), sb = dot(sub(b, A), t), ov = Math.min(L, Math.max(sa, sb)) - Math.max(0, Math.min(sa, sb));
+      if (ov > bestLen) { bestLen = ov; best = w.thick; }
+    }
+  }
+  return bestLen > Math.min(12, L / 4) ? best : null;
+}
 export function roofGeometry(roof) {
   let g = geoCache.get(roof);
   if (g) return g;
@@ -34,6 +60,7 @@ export function roofGeometry(roof) {
   let area2 = 0;
   for (let i = 0; i < n; i++) area2 += cross(plateLine[i], plateLine[(i + 1) % n]);
   for (const l of lines) { if (area2 > 0) l.nin = [-l.nin[0], -l.nin[1]]; l.c = dot(l.nin, l.A); }
+  for (const l of lines) if (l.parapet) l.pt = roof.parapetT ?? wallUnder(l.A, l.B, l.nin, l.c) ?? PARAPET_T;
   // roof edge outline: each edge pushed out by the overhang (none at a parapet), corners where neighbours meet
   const outLines = lines.map((l) => ({ ...l, c: l.c - (l.parapet ? 0 : oh) }));
   const eave = outLines.map((l, i) => meet(outLines[(i - 1 + n) % n], l) || l.A);
@@ -63,7 +90,7 @@ export function roofGeometry(roof) {
   let roofTop = -Infinity;
   for (const f of facets) for (const v of f.poly) roofTop = Math.max(roofTop, f.plane.z(v));
   if (!isFinite(roofTop)) roofTop = Math.max(...plateLine.map(zAt));
-  const parapets = lines.filter((l) => l.parapet).map((l) => ({ i: l.i, A: l.A, B: l.B, nin: l.nin, top: roofTop + l.ph, thick: roof.parapetT ?? 8 }));
+  const parapets = lines.filter((l) => l.parapet).map((l) => ({ i: l.i, A: l.A, B: l.B, nin: l.nin, top: roofTop + l.ph, thick: l.pt }));
   g = { roof, plateLine, eave, lines, planes, facets, zAt, underAt, plate, T, parapets, inside: (p) => insideConvex(eave, p) };
   geoCache.set(roof, g);
   return g;
@@ -186,7 +213,7 @@ export function roofPlanLines(roofs) {
     for (let i = 0; i < n; i++) keep(g, g.eave[i], g.eave[(i + 1) % n], g.lines[i].parapet ? 'parapet' : g.lines[i].gable ? 'rake' : 'eave');
     // parapets: their inner face too (corners where the inner faces meet)
     if (g.parapets.length) {
-      const inner = g.lines.map((l) => ({ ...l, c: l.c + (l.parapet ? g.roof.parapetT ?? 8 : 0) }));
+      const inner = g.lines.map((l) => ({ ...l, c: l.c + (l.parapet ? l.pt : 0) }));
       for (const q of g.parapets) {
         const a = meet(inner[(q.i - 1 + n) % n], inner[q.i]), b = meet(inner[q.i], inner[(q.i + 1) % n]);
         if (a && b) out.push({ pts: [a, b], kind: 'parapet', roofId: g.roof.id });
