@@ -15,7 +15,7 @@ import { patioDrain, patioLowZ, patioMark, patioZ } from './patio.js';
 export { wallCenter, hitDistance } from './model.js';
 
 export const COLORS = {
-  bg: '#123f78',
+  bg: '#0d3264',
   rulerBg: '#0b2a52',
   rulerInk: 'rgba(255,255,255,0.85)',
   gridMinor: 'rgba(255,255,255,0.10)',

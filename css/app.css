@@ -129,7 +129,7 @@ input[type=number] {
 #lib-list { overflow-y: auto; padding: 16px 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
 .card { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: rgba(255,255,255,0.04); }
 .card.current { border-color: var(--accent); }
-.card img, .card .thumb { display: block; width: 100%; aspect-ratio: 3 / 2; background: #123f78; object-fit: cover; }
+.card img, .card .thumb { display: block; width: 100%; aspect-ratio: 3 / 2; background: #0d3264; object-fit: cover; }
 .card .meta { padding: 8px 10px 4px; }
 .card .meta b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card .meta small { color: var(--muted); }
@@ -169,8 +169,8 @@ input[type=number] {
 .cp-side { display: flex; flex-direction: column; gap: 10px; }
 .cp-side small { color: var(--muted); font-size: 11px; }
 #cp-preview { width: 90px; height: 60px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.3);
-  background-color: #123f78; background-blend-mode: normal; box-shadow: inset 0 0 0 999px transparent; }
-.cp-side #cp-preview { outline: 6px solid #123f78; outline-offset: -6px; }
+  background-color: #0d3264; background-blend-mode: normal; box-shadow: inset 0 0 0 999px transparent; }
+.cp-side #cp-preview { outline: 6px solid #0d3264; outline-offset: -6px; }
 .swatch.wheel { background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red) !important; position: relative; }
 .swatch.wheel::after { content: "+"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: #fff; font-weight: 700; font-size: 16px; text-shadow: 0 0 3px #000; }
