@@ -987,7 +987,7 @@ function drawOpenings(ctx, elements, byId, s, inkFor, wallLw = 2.4 / s) {
         // bifold: panels shown partly folded, a V of two panels off the jamb (one V, or one off
         // each jamb when the opening is wider than 3')
         const pairs = g.width > 36 ? [[g.a, g.dir], [g.b, mul(g.dir, -1)]] : [op.flipH ? [g.b, mul(g.dir, -1)] : [g.a, g.dir]];
-        const p = g.width / (2 * pairs.length), th = (40 * Math.PI) / 180; // panel length; fold angle off the wall
+        const p = g.width / (2 * pairs.length), th = (60 * Math.PI) / 180; // panel length; each panel 30 degrees short of fully folded open
         ctx.lineWidth = 2 / s;
         ctx.beginPath();
         for (const [J, u] of pairs) {
