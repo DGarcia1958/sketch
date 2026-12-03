@@ -25,7 +25,7 @@ export const SCALES = {
   fit: { R: null, label: 'Not to scale' },
 };
 // Scales a view on a sheet can use (a detail beside the plan, say), with short names for buttons.
-export const VIEW_SCALES = [['1/8', '⅛"'], ['1/4', '¼"'], ['1/2', '½"'], ['3/4', '¾"'], ['1', '1"'], ['1-1/2', '1½"'], ['3', '3"']];
+export const VIEW_SCALES = [['1/8', '⅛"'], ['1/4', '¼"'], ['3/8', '⅜"'], ['1/2', '½"'], ['3/4', '¾"'], ['1', '1"'], ['1-1/2', '1½"'], ['3', '3"']];
 // A view's box on the paper (inches from the page's top-left): its area of the drawing at its scale.
 export function viewBox(v) {
   const R = (SCALES[v.scale] || SCALES['1']).R;
@@ -138,6 +138,7 @@ export function drawPageDecor(ctx, L, opts) {
   ctx.lineWidth = 0.02;
   ctx.strokeRect(MARGIN, MARGIN, L.pw - 2 * MARGIN, L.ph - 2 * MARGIN);
   if (opts.title) titleBlock(ctx, L, opts, ink);
+  for (const v of opts.views || []) if (v.title) viewTitle(ctx, v);
   ctx.restore();
 }
 
@@ -148,6 +149,17 @@ function text(ctx, str, x, y, h, bold, align = 'left') {
   strokeText(ctx, str, { h, bold });
   ctx.restore();
   return w;
+}
+
+// Under a view: its title, underlined, with its scale beneath (VIEW_TITLE_H inches in all).
+export const VIEW_TITLE_H = 0.42;
+function viewTitle(ctx, v) {
+  const b = viewBox(v), x = b.x, y = b.y + b.h + 0.1;
+  const t = v.title.toUpperCase(), th = 0.15;
+  const w = text(ctx, t, x, y, th, true);
+  ctx.lineWidth = 0.012;
+  ctx.beginPath(); ctx.moveTo(x, y + th + 0.05); ctx.lineTo(x + Math.max(w, 1), y + th + 0.05); ctx.stroke();
+  text(ctx, `SCALE: ${SCALES[v.scale].label}`, x, y + th + 0.1, 0.075, false);
 }
 
 function titleBlock(ctx, L, opts, ink) {

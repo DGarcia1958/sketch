@@ -14,7 +14,7 @@ import { roofGeometry, edgeKind, roofPlanLines } from './roof.js';
 import { defaultLowEdge, patioLowZ, patioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
 import { WINDOW_STYLES, DOOR_STYLES, mullionAlong } from './estyles.js';
 import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
-import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, viewBox } from './export.js';
+import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox } from './export.js';
 import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
 import { saveDrawing, getDrawing, deleteDrawing, listDrawings, requestPersistence } from './store.js';
@@ -4969,8 +4969,8 @@ function viewRectOnSheet(v, L = exportLayout()) {
 const inRect = (p, r) => p[0] >= r.x0 && p[0] <= r.x1 && p[1] >= r.y0 && p[1] <= r.y1;
 // keeps a view's box inside the drawing window (as far as it fits)
 function clampView(v, L = exportLayout()) {
-  const b = viewBox(v), W0 = L.win;
-  return { ...v, x: Math.max(W0.x, Math.min(W0.x + W0.w - b.w, v.x)), y: Math.max(W0.y, Math.min(W0.y + W0.h - b.h, v.y)) };
+  const b = viewBox(v), W0 = L.win, th = v.title ? VIEW_TITLE_H : 0; // (its title goes under it)
+  return { ...v, x: Math.max(W0.x, Math.min(W0.x + W0.w - b.w, v.x)), y: Math.max(W0.y, Math.min(W0.y + W0.h - b.h - th, v.y)) };
 }
 function addView(src) {
   const S = curSheet(), L = exportLayout();
@@ -5319,6 +5319,11 @@ function renderOptionsBar() {
           const b = viewBox({ ...CV, scale: v }), L0 = exportLayout();
           if (b.w > L0.win.w || b.h > L0.win.h) toast('At that scale the view is bigger than the sheet: pick a smaller scale, or draw a smaller area');
           renderOptions(); requestRender();
+        });
+        button(CV.title ? `Title: ${CV.title}…` : 'Title…', () => {
+          const t = prompt('Title under this view (its scale is added below it)', CV.title || '');
+          if (t == null) return;
+          setView(CV.id, clampView({ ...CV, title: t.trim() })); renderOptions(); requestRender();
         });
         button('New area…', () => { viewPick = { id: CV.id }; renderOptions(); requestRender(); });
         button('Remove view', () => { setSheet({ views: (curSheet().views || []).filter((v) => v.id !== CV.id) }); curViewId = null; renderOptions(); requestRender(); }, 'danger');
