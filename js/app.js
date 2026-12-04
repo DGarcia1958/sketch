@@ -1361,6 +1361,10 @@ function onPointerMove(e) {
         drag.delta = [dx, dy];
         preview = keepJoints(doc.elements, stretchElements(doc.elements, stretchBox, dx, dy));
       }
+    } else if (live && shiftHeld && (prefs.tool === 'line' || prefs.tool === 'wall')) {
+      // Shift: a straight run from where the stroke began, along the nearest grid direction
+      const a = live.pts[0], v = axisLock([wp[0] - a[0], wp[1] - a[1]]), pr = pressureOf(ev), n = 12;
+      live.pts = Array.from({ length: n + 1 }, (_, i) => [a[0] + (v[0] * i) / n, a[1] + (v[1] * i) / n, i ? pr : a[2]]);
     } else if (live) {
       live.pts.push([wp[0], wp[1], pressureOf(ev)]);
     }
@@ -1530,7 +1534,7 @@ function finishStroke(raw) {
     if (dist(a, b) * doc.view.scale < 8) return;
     // Nearly square to a grid: measure straight along that grid direction.
     const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-    const tol = (Math.max(prefs.feel.angleTol || 0, 8) * Math.PI) / 180;
+    const tol = shiftHeld ? Math.PI / 4 + 1e-6 : (Math.max(prefs.feel.angleTol || 0, 8) * Math.PI) / 180;
     let axis = null;
     for (const g of gridList()) for (let k = 0; k < 4; k++) {
       const c = g.angle + (k * Math.PI) / 2;
@@ -3239,7 +3243,9 @@ function moveSelectDrag(wp, sp) {
     let [dx, dy] = [wp[0] - drag.start[0], wp[1] - drag.start[1]];
     if (!drag.moved && Math.hypot(dx, dy) * doc.view.scale < 4) return;
     drag.moved = true;
+    if (shiftHeld) [dx, dy] = axisLock([dx, dy]);
     [dx, dy] = snapDelta(dx, dy, drag.stick || (drag.stick = {}));
+    if (shiftHeld) [dx, dy] = axisLock([dx, dy]);
     { const r = selection.size === 1 ? els.find((x) => x.type === 'elev' && x.ref && selection.has(x.id)) : null;
       if (r && !freeHeld) [dx, dy] = refSnap(r, dx, dy); }
     drag.d = [dx, dy];
@@ -4903,7 +4909,7 @@ document.addEventListener('touchmove', (e) => { if (e.target === canvas) e.preve
 window.addEventListener('keydown', (e) => {
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return; // typing, not shortcuts
   if (e.code === 'Space') spaceDown = true;
-  if (e.key === 'Shift') shiftHeld = true;
+  if (e.key === 'Shift' && !shiftHeld) { shiftHeld = true; showLockBadge(true); }
   const mod = e.metaKey || e.ctrlKey;
   const k = e.key.toLowerCase();
   // Q, held: no snapping or sticky holds while it's down
@@ -4935,12 +4941,12 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') spaceDown = false;
-  if (e.key === 'Shift') shiftHeld = false;
+  if (e.key === 'Shift') { shiftHeld = false; showLockBadge(false); }
   if (e.key.toLowerCase() === 'q' && freeHeld) { freeHeld = false; snapCtxCache = null; showFreeBadge(false); }
 });
 // (if the app loses the keyboard while Q is down, snapping comes back)
 let shiftHeld = false; // Shift, held: a stretch keeps to the grid line it starts along
-window.addEventListener('blur', () => { shiftHeld = false; if (freeHeld) { freeHeld = false; snapCtxCache = null; showFreeBadge(false); } });
+window.addEventListener('blur', () => { shiftHeld = false; if (lockBadge) showLockBadge(false); if (freeHeld) { freeHeld = false; snapCtxCache = null; showFreeBadge(false); } });
 // The distance being typed for a move, shown at the top until an arrow is pressed.
 let moveEntry = '', moveBadge = null;
 function setMoveEntry(v) {
@@ -4964,6 +4970,22 @@ function formatHalf(n) {
 }
 // A small note on the drawing while Q is held.
 let freeBadge = null;
+// Shift held: v kept to the nearest grid direction (across or along either grid)
+function axisLock(v) {
+  let best = null, bd = -1;
+  for (const g of gridList()) for (let k = 0; k < 2; k++) {
+    const c = g.angle + (k * Math.PI) / 2, u = [Math.cos(c), Math.sin(c)], d = Math.abs(v[0] * u[0] + v[1] * u[1]);
+    if (d > bd) { bd = d; best = u; }
+  }
+  const t = v[0] * best[0] + v[1] * best[1];
+  return [best[0] * t, best[1] * t];
+}
+let lockBadge = null;
+function showLockBadge(on) {
+  if (!lockBadge) { lockBadge = document.createElement('div'); lockBadge.id = 'lock-badge'; lockBadge.textContent = 'Axis lock'; document.body.append(lockBadge); }
+  lockBadge.hidden = !on;
+  placeBadge(lockBadge);
+}
 function showFreeBadge(on) {
   if (!freeBadge) { freeBadge = document.createElement('div'); freeBadge.id = 'free-badge'; freeBadge.textContent = 'Snapping off'; document.body.append(freeBadge); }
   freeBadge.hidden = !on;

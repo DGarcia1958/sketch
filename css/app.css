@@ -248,5 +248,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 
 #free-badge { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 40; background: #ffd166; color: #0b2a52; font-weight: 600; padding: 6px 14px; border-radius: 999px; pointer-events: none; }
 #free-badge[hidden] { display: none; }
+#lock-badge { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 40; background: #8ecae6; color: #0b2a52; font-weight: 600; padding: 6px 14px; border-radius: 999px; pointer-events: none; }
+#lock-badge[hidden] { display: none; }
 #move-badge { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 40; background: #9ad0ff; color: #0b2a52; font-weight: 600; padding: 6px 14px; border-radius: 999px; pointer-events: none; }
 #move-badge[hidden] { display: none; }
