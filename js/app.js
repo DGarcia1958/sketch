@@ -1306,7 +1306,7 @@ function onPointerMove(e) {
     if (prefs.tool === 'furn') { furnHover = furnSnap(toWorld(sx, sy)); requestRender(); return; }
     if ((e.pointerType === 'pen' || e.pointerType === 'mouse') && (prefs.tool === 'line' || prefs.tool === 'wall') && !positioningGrid2) {
       if (!snapCtxCache || snapCtxCache.scale !== doc.view.scale) snapCtxCache = buildSnapCtx();
-      const s = snapPoint(toWorld(sx, sy), snapCtxCache, { grid: prefs.mode === 'straight' });
+      const s = snapPoint(toWorld(sx, sy), snapCtxCache, { grid: false });
       snapMark = s.kind !== 'none' ? s : null;
       requestRender();
     }

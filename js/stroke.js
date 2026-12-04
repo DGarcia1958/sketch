@@ -652,7 +652,8 @@ function interpretStraight(raw, ctx, wavy = 0, strict = false) {
   // Points snap to the grid the stroke is actually following (base or rotated).
   ctx = withPreferredGrid(raw, ctx);
   // 1. Build the clean skeleton: straight runs (snapped) and curves.
-  const startSnap = snapPoint(raw[0], ctx);
+  // (straight mode: lines follow the grids' directions, but start wherever drawn, not on a grid point)
+  const startSnap = snapPoint(raw[0], ctx, { grid: !strict });
   const start = startSnap.point;
   let cur = start;
   // Starting at the end of an existing wall/line and heading out roughly in
@@ -697,7 +698,7 @@ function interpretStraight(raw, ctx, wavy = 0, strict = false) {
           if (ctx.snapInc > 0) L = L < ctx.snapInc ? Math.max(1, Math.round(L)) : Math.round(L / ctx.snapInc) * ctx.snapInc;
           end = add(cur, mul(dirSnap, L));
         } else {
-          end = snapPoint(b, ctx, { allowPaths: false }).point;
+          end = snapPoint(b, ctx, { allowPaths: false, grid: !strict }).point;
         }
       }
       segs.push({ line: true, A: cur, B: end, piece });
@@ -705,7 +706,7 @@ function interpretStraight(raw, ctx, wavy = 0, strict = false) {
     } else {
       let curve = (along && tangentArc(piece, cur, along, ctx)) || curvePiece(piece, ctx, 4 * px, false);
       curve = curve.map((p) => [p[0], p[1]]);
-      const endPt = isLast ? snapPoint(b, ctx).point : b;
+      const endPt = isLast ? snapPoint(b, ctx, { grid: !strict }).point : b;
       curve = reshape(curve, cur, endPt);
       segs.push({ line: false, pts: curve });
       cur = endPt;
