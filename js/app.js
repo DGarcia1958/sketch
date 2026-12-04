@@ -4475,8 +4475,8 @@ function compareWithPlan(src) {
 
 // ---------- match ----------
 // Picks up a color from a fill (or a filled wall), or a weight from a line, by tapping it.
-function startMatch(what, use) {
-  matchPick = { what, use };
+function startMatch(what, use, colorOnly = false) {
+  matchPick = { what, use, colorOnly };
   closeToolPop();
   toast(what === 'color' ? 'Tap a filled room or wall to use its color' : 'Tap a line to use its weight', 4000);
 }
@@ -4499,10 +4499,11 @@ function doMatch(wp) {
     const w = doc.elements.filter((e) => e.type === 'wall' && e.fill).find((e) => hitDistance(e, wp, byId) <= Math.max(e.thick / 2, 8 / doc.view.scale));
     const f = w ? null : [...doc.elements].reverse().find((e) => e.type === 'fill' && (e.color || e.texture) && pointInFill(wp, e));
     // (a fill with only a texture, no color, matches as no color plus its texture)
+    if (m.colorOnly && f && !f.color) { toast('That fill has a floor but no color'); renderOptions(); return; }
     const key = f && !f.color && f.texture ? 'none' : colorKey(w ? w.fill : f && f.color);
     if (!key) { toast(w || f ? 'That color can’t be picked up' : 'No filled room or wall there'); renderOptions(); return; }
     m.use(key, f || w);
-    toast(f && f.texture ? `Matched: ${TEXTURES[f.texture] || f.texture}${f.color ? ' and its color' : ''}` : 'Color matched');
+    toast(f && f.texture && !m.colorOnly ? `Matched: ${TEXTURES[f.texture] || f.texture}${f.color ? ' and its color' : ''}` : 'Color matched');
   } else {
     const l = hitCandidates(wp).find((e) => e.type === 'line');
     if (!l) { toast('No line there'); renderOptions(); return; }
@@ -5650,13 +5651,20 @@ function makeOptionHelpers(box) {
     }
     // Match: pick up the color of a fill already on the drawing
     const match = document.createElement('button');
-    match.className = 'btn match'; match.textContent = 'Match…'; match.title = 'Use the color of a fill on the drawing';
+    match.className = 'btn match'; match.textContent = onFill ? 'Match fill…' : 'Match…'; match.title = onFill ? 'Use the color and floor of a fill on the drawing' : 'Use the color of a fill on the drawing';
     match.addEventListener('click', (ev) => { ev.stopPropagation(); startMatch('color', (key, src) => { if (onFill && src && src.type === 'fill') onFill(src); set(key); }); }); // (texture first: then no color on a textured fill keeps it)
     // Custom colour: wheel with saturation, lightness and opacity.
     const plus = document.createElement('button');
     plus.className = 'swatch wheel'; plus.title = 'Custom color…';
     plus.addEventListener('click', (ev) => { ev.stopPropagation(); openColorPicker(kind, (key) => { set(key); renderOptions(); }); });
     wrap.append(plus, match);
+    // (fills: a second Match that takes only the color, leaving the floor as it is)
+    if (onFill) {
+      const mc = document.createElement('button');
+      mc.className = 'btn match'; mc.textContent = 'Match color…'; mc.title = 'Use only the color of a fill on the drawing';
+      mc.addEventListener('click', (ev) => { ev.stopPropagation(); startMatch('color', (key) => set(key), true); });
+      wrap.append(mc);
+    }
     box.append(wrap);
   };
   const thicknessSeg = (get, set) => {
