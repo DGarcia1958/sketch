@@ -325,7 +325,7 @@ function render() {
       ctx.restore();
     }
   }
-  if (!exporting) drawRefElevations(els);
+  if (!exporting && prefs.refUnder) drawRefElevations(els);
   setPlanDatum(mainLevel());
   setRoofWalls(planWalls());
   drawElements(ctx, els, {
@@ -356,6 +356,8 @@ function render() {
     drawElements(ctx, pe, { scale: v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, wallWeight: prefs.wallWeight, live: true, roofView: 'outline' });
     ctx.restore();
   }
+  // a reference elevation on top (thin, so where nothing changed it sits inside the lines; never printed)
+  if (!exporting && !prefs.refUnder) drawRefElevations(els, true);
   drawSelection(els);
   // a roof's corner that turns inward (while one is dragged there, and for a while after)
   if (roofBad && (roofBad.live || performance.now() < roofBad.until)) {
@@ -4347,7 +4349,7 @@ function detachElevation(e) {
 const REF_INK = '#ff9a3c';
 let refCopy = null; // { picked: Set of `${refId}|${lineKey}` } while picking lines to copy
 const refsOf = (els) => els.filter((e) => e.type === 'elev' && e.ref);
-function drawRefElevations(els) {
+function drawRefElevations(els, over = false) {
   const refs = refsOf(els);
   if (!refs.length || (prefs.showRefs === false && !refCopy)) return;
   const s = doc.view.scale;
@@ -4356,8 +4358,8 @@ function drawRefElevations(els) {
     for (const l of elevView(r).lines) {
       const picked = refCopy && refCopy.picked.has(`${r.id}|${l.key}`);
       ctx.strokeStyle = picked ? COLORS.select : REF_INK;
-      ctx.globalAlpha = picked ? 1 : refCopy ? 0.9 : 0.7;
-      ctx.lineWidth = Math.max((l.w ?? LINE_WEIGHTS[l.weight] ?? 2) * (picked ? 1.6 : 1), 1.2) / s;
+      ctx.globalAlpha = picked ? 1 : over ? 0.95 : refCopy ? 0.9 : 0.7;
+      ctx.lineWidth = over && !picked ? 1.3 / s : Math.max((l.w ?? LINE_WEIGHTS[l.weight] ?? 2) * (picked ? 1.6 : 1), 1.2) / s;
       ctx.setLineDash(l.dash ? [5 / s, 4 / s] : []);
       pathPolyline(ctx, l.pts, false); ctx.stroke();
     }
@@ -5972,7 +5974,7 @@ function renderOptionsBar() {
       }
       if (!sel.length && doc && refsOf(doc.elements).length) {
         const refs = refsOf(doc.elements);
-        button(prefs.showRefs === false ? 'Reference: hidden' : 'Reference: shown', () => { prefs.showRefs = prefs.showRefs === false; savePrefs(); renderOptions(); requestRender(); });
+        button(prefs.showRefs === false ? 'Reference: hidden' : prefs.refUnder ? 'Reference: underneath' : 'Reference: on top', () => { if (prefs.showRefs === false) { prefs.showRefs = true; prefs.refUnder = false; } else if (!prefs.refUnder) prefs.refUnder = true; else { prefs.showRefs = false; prefs.refUnder = false; } savePrefs(); renderOptions(); requestRender(); });
         button('Copy from reference…', () => { refCopy = { picked: new Set() }; selection.clear(); renderOptions(); requestRender(); });
         button('Move reference', () => { prefs.showRefs = true; savePrefs(); commit(doc.elements.map((x) => (x.type === 'elev' && x.ref ? { ...x, refLock: false } : x))); selection.clear(); selection.add(refs[0].id); renderOptions(); requestRender(); });
         button('Remove reference', () => { if (confirm(`Remove the reference elevation${refs.length > 1 ? 's' : ''}? (Your edited elevation stays as it is.)`)) { commit(doc.elements.filter((x) => !(x.type === 'elev' && x.ref))); renderOptions(); } }, 'danger');
