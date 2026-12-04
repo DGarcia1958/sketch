@@ -6125,8 +6125,8 @@ function renderOptionsBar() {
       }
       if (sel.length === 1 && (types.has('spot') || types.has('zone'))) {
         const x = sel[0], spot = x.type === 'spot';
-        label(spot ? `Ground spot ${fmtLevel(x.z || 0)}` : `Level zone ${fmtLevel(x.level || 0)}`);
-        button(spot ? 'Ground level…' : 'Zone level…', () => { const n = askLevel(spot ? 'Ground level here, from the main floor' : 'Floor level of this zone, from this floor', spot ? x.z : x.level); if (n != null) updateSelected((e) => (spot ? { ...e, z: n } : { ...e, level: n })); });
+        { const ml = mainLevel(); label(spot ? `Ground spot ${fmtLevel((x.z || 0) + ml)}${ml ? ` (${fmtLevel(x.z || 0)} from FF)` : ''}` : `Level zone ${fmtLevel(x.level || 0)}`); }
+        button(spot ? 'Ground level…' : 'Zone level…', () => { const n = askLevel(spot ? `Ground level here: how far above or below the main floor, FF ${fmtLevel(mainLevel())}? (e.g. -1'6" for 1'-6" below)` : 'Floor level of this zone, from this floor', spot ? x.z : x.level); if (n != null) updateSelected((e) => (spot ? { ...e, z: n } : { ...e, level: n })); });
         button('Delete', deleteSelection, 'danger');
         break;
       }

@@ -277,6 +277,7 @@ export function hitDistance(el, p, byId) {
   if (el.type === 'zone' || el.type === 'roof' || el.type === 'patio') return closestOnPolyline(p, [...el.pts, el.pts[0]]).d; // (by its outline)
   if (el.type === 'scalebar') { const g = scaleBarGeom(el); return p[0] >= el.p[0] && p[0] <= el.p[0] + g.w && p[1] >= el.p[1] + g.y0 && p[1] <= el.p[1] + g.y1 ? 0 : Infinity; }
   if (el.type === 'flmark' && p[0] >= el.p[0] && p[0] <= el.p[0] + 50 && p[1] >= el.p[1] - 10 && p[1] <= el.p[1] + 4) return 0; // (its FF note)
+  if (el.type === 'spot' && p[0] >= el.p[0] && p[0] <= el.p[0] + 48 && p[1] >= el.p[1] - 13 && p[1] <= el.p[1] - 3) return 0; // (its GR note)
   if (el.type === 'spot' || el.type === 'flmark') return Math.max(0, dist(p, el.p) - 6);
   return Infinity;
 }
@@ -297,7 +298,7 @@ export function elementBounds(el, byId) {
   else if (el.type === 'furn') pts = pieceOutline(el);
   else if (el.type === 'area' || el.type === 'zone' || el.type === 'patio') pts = el.pts;
   else if (el.type === 'roof') { pts = el.pts; pad = (el.overhang || 0) + 2; }
-  else if (el.type === 'spot') { pts = [el.p]; pad = 8; }
+  else if (el.type === 'spot') { pts = [el.p, [el.p[0] + 48, el.p[1] - 13]]; pad = 6; } // (and its note)
   else if (el.type === 'flmark') { pts = [el.p, [el.p[0] + 50, el.p[1] - 8]]; pad = 6; } // (and its note)
   else if (el.type === 'scalebar') { const g = scaleBarGeom(el); pts = [[el.p[0], el.p[1] + g.y0], [el.p[0] + g.w, el.p[1] + g.y1]]; }
   else if (el.type === 'opening') {
