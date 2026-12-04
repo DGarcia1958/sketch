@@ -311,6 +311,19 @@ function partialOutline(w) {
   const a = offsetPolyline(c, w.thick / 2, closed), b = offsetPolyline(c, -w.thick / 2, closed);
   return closed ? a : [...a, ...b.reverse()];
 }
+// Both corners of a wall's square end (and its middle) lie inside the walls it meets.
+function endBuried(pts, k, h, join) {
+  const E = k ? pts[pts.length - 1] : pts[0];
+  const d = endDir(pts, k === 0, 2 * h), n = [-d[1], d[0]];
+  const inAny = (q) => (join.others || [{ o: join.other }]).some(({ o }) => {
+    const oc = wallCenter(o);
+    if (isClosed(oc)) return closestOnPolyline(q, oc).d < o.thick / 2 - 0.01;
+    const poly = [...offsetPolyline(oc, o.thick / 2, false), ...offsetPolyline(oc, -o.thick / 2, false).reverse()];
+    return pointInQuad(q, poly);
+  });
+  // (each corner tested a hair in toward the end's middle, so one lying right on a face counts)
+  return [h, -h].every((off) => inAny(add(E, mul(n, off * 0.97)))) && inAny(E);
+}
 export function prepareWalls(elements) {
   let out = prepCache.get(elements);
   if (out) return out;
@@ -324,11 +337,14 @@ export function prepareWalls(elements) {
       const joins = piece.closed
         ? [{ kind: 'closed' }, { kind: 'closed' }]
         : [0, 1].map((k) => (piece.openEnd[k] || !fullJoins ? { kind: 'free' } : fullJoins[k]));
-      const patches = joins.map((j, k) => ((j.kind === 'corner' || j.kind === 'tee') && !piece.closed ? makePatch(w, piece.pts, k, j) : null));
+      // (an end already buried in the walls it meets, e.g. one drawn from another's outside corner: it
+      //  stops square where it was drawn, and the bodies simply merge; a patch would pull it back)
+      const buried = joins.map((j, k) => (j.kind === 'corner' || j.kind === 'tee') && !piece.closed && endBuried(piece.pts, k, w.thick / 2, j));
+      const patches = joins.map((j, k) => ((j.kind === 'corner' || j.kind === 'tee') && !piece.closed && !buried[k] ? makePatch(w, piece.pts, k, j) : null));
       // Ends without a patch (free, or a near-parallel joint) use a plain extension.
       // (walls meeting end to end in line: the thinner one tucks into the thicker, which
       //  stops at its own end, so a jog in the face shows exactly where they meet)
-      const inner = joins.map((j, k) => (patches[k] ? -patches[k].back : j.kind === 'corner' ? (w.thick > j.other.thick + 0.01 ? 0 : Math.min(w.thick / 2, j.other.thick / 2))
+      const inner = joins.map((j, k) => (buried[k] ? 0 : patches[k] ? -patches[k].back : j.kind === 'corner' ? (w.thick > j.other.thick + 0.01 ? 0 : Math.min(w.thick / 2, j.other.thick / 2))
         : j.kind === 'tee' ? Math.min(w.thick / 2, j.other.thick / 4) : 0));
       const ext = piece.closed ? piece.pts : extendEnds(piece.pts, inner[0], inner[1]);
       out.push({ w, pts: piece.pts, closed: piece.closed, joins, inner, ext, patches, h: w.thick / 2 });
