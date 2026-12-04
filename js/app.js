@@ -5764,7 +5764,7 @@ $('#btn-export').addEventListener('click', enterExport);
 
 // ---------- floating selection actions ----------
 // Shown next to the selection (Select tool): Select more, and, for two walls/lines,
-// Corner and Intersect; Clean up joints for any walls/lines.
+// Intersect and Corner. (Clean up joints, for older drawings, is in the Select bar.)
 const floatBar = $('#float-bar');
 function renderFloatBar() {
   floatBar.innerHTML = '';
@@ -5782,7 +5782,6 @@ function renderFloatBar() {
     add('Corner: square', () => { selectMore = false; intersectSelection(true); });
     if (lw[0].type === lw[1].type) add('Corner: radius…', () => { selectMore = false; radiusSelection(); });
   }
-  if (lw.length) add('Clean up joints', () => { selectMore = false; cleanupJoints(); renderOptions(); });
   floatBar.hidden = false;
   placeFloatBar();
 }
