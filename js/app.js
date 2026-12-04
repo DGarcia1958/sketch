@@ -4115,6 +4115,11 @@ function fitAxis(e) {
   if (len < 1e-6) return null;
   return { P, d, dev, len, straight: dev <= Math.max(3, len * 0.05) };
 }
+// (a point left in line between its neighbours is dropped: the run is one straight piece)
+function dropInLine(pts) {
+  return pts.filter((p, i, a) => i === 0 || i === a.length - 1
+    || Math.abs((p[0] - a[i - 1][0]) * (a[i + 1][1] - p[1]) - (p[1] - a[i - 1][1]) * (a[i + 1][0] - p[0])) > 0.01 * dist(a[i - 1], a[i + 1]));
+}
 function cornerStraight(A, B, xa, xb) {
   const X = lineLine(xa.P, xa.d, xb.P, xb.d);
   if (!X || Math.max(...X.map(Math.abs)) > 1e6) { toast('These run parallel, so they never meet'); return; }
@@ -4129,9 +4134,20 @@ function cornerStraight(A, B, xa, xb) {
       const startNear = dist(kept[0], X) <= dist(kept[kept.length - 1], X);
       return { pts: startNear ? [[X[0], X[1]], ...kept] : [...kept, [X[0], X[1]]], atStart: startNear };
     };
+    if (e.type === 'wall' && e.just !== 'center') {
+      // a wall kept by a face: corner its centreline at X, then lay the face back beside it
+      const off = e.just === 'left' ? e.thick / 2 : -e.thick / 2;
+      const r = cut(wallCenter(e));
+      if (!r) return e;
+      // (a point left in line between its neighbours is dropped: the run is one straight piece)
+      const n = { ...e, pts: offsetPolyline(dropInLine(r.pts), -off, false) };
+      delete n.skel;
+      if (n.pts.length !== e.pts.length || n.pts.some((p, i) => dist(p, e.pts[i]) > 0.01)) changed = true;
+      return n;
+    }
     const r = cut(e.pts);
     if (!r) return e;
-    const n = { ...e, pts: r.pts };
+    const n = { ...e, pts: e.skel ? r.pts : dropInLine(r.pts) };
     if (e.skel) { const k = cut(e.skel); n.skel = k ? k.pts : [[X[0], X[1]], r.pts[r.atStart ? r.pts.length - 1 : 0]]; }
     moveEndTo(n, r.atStart, X); // for walls drawn by a face, puts the centreline end on the corner
     if (n.skel) n.skel = syncSkel(n.skel, n.pts);
