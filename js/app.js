@@ -509,7 +509,7 @@ function render() {
     ctx.beginPath();
     ctx.moveTo(live.pts[0][0], live.pts[0][1]);
     for (const p of live.pts) ctx.lineTo(p[0], p[1]);
-    if (prefs.tool === 'wall') {
+    if (prefs.tool === 'wall' && !live.clean) {
       ctx.strokeStyle = 'rgba(255,255,255,0.28)';
       ctx.lineWidth = prefs.wallThick;
       ctx.stroke();
@@ -517,6 +517,18 @@ function render() {
     ctx.strokeStyle = prefs.tool === 'opening' ? 'rgba(255,140,140,0.95)' : live.clean ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.85)';
     ctx.lineWidth = 1.5 / v.scale;
     ctx.stroke();
+    // a wall: its body where it will land (on the stroke, or to its left or right)
+    if (prefs.tool === 'wall' && live.clean && live.clean.length > 1) {
+      const just = live.rev && prefs.wallJust !== 'center' ? (prefs.wallJust === 'left' ? 'right' : 'left') : prefs.wallJust;
+      const h = prefs.wallThick / 2, off = just === 'left' ? h : just === 'right' ? -h : 0;
+      const c = off ? offsetPolyline(live.clean, off, false) : live.clean;
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(c[0][0], c[0][1]);
+      for (const p of c) ctx.lineTo(p[0], p[1]);
+      ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+      ctx.strokeStyle = 'rgba(255,209,102,0.28)'; ctx.lineWidth = prefs.wallThick; ctx.stroke();
+      ctx.restore();
+    }
     // what the stroke will become (Straight or Curve)
     if (live.clean && live.clean.length > 1) {
       ctx.beginPath(); ctx.moveTo(live.clean[0][0], live.clean[0][1]);
@@ -1568,6 +1580,7 @@ function liveLength(at) {
   live.t = now;
   const r = live.pts.length > 2 ? interpretStroke(live.pts, strokeKind(), liveSnapCtx()) : null;
   live.clean = r ? r.pts : null;
+  live.rev = !!(r && r.reversed);
   if (!r) { live.text = null; return; }
   const n = r.pts.length;
   const L = r.curve ? polylineLength(r.pts) : dist(r.pts[n - 2], r.pts[n - 1]);
