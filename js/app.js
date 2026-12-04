@@ -4167,6 +4167,21 @@ function planOf(e) {
 // is redone only when its plan or view changes; moving it just re-places the lines.
 const elevLocal = new Map(); // elev id → { planEls, d, H, north, local }
 const elevWorld = new WeakMap(); // elev element → view
+// An elevation turned by angle a (radians) about the middle of its drawing: the same view, drawn turned
+function turnElev(e, a) {
+  const ls = elevView(e).lines;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const l of ls) for (const q of l.pts) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+  const C = ls.length ? [(x0 + x1) / 2, (y0 + y1) / 2] : e.O, c = Math.cos(a), sn = Math.sin(a);
+  const R = (v) => [v[0] * c - v[1] * sn, v[0] * sn + v[1] * c];
+  const o = R([e.O[0] - C[0], e.O[1] - C[1]]);
+  return { ...e, O: [C[0] + o[0], C[1] + o[1]], ex: R(e.ex), ey: R(e.ey) };
+}
+// ...and stood upright (its up the sheet's up), as edited elevations are
+function uprightElev(e) {
+  const a = -Math.PI / 2 - Math.atan2(e.ey[1], e.ey[0]);
+  return Math.abs(Math.sin(a / 2)) < 1e-6 ? e : turnElev(e, a);
+}
 function elevView(e) {
   let v = elevWorld.get(e);
   const plan = planOf(e);
@@ -4352,7 +4367,8 @@ function drawRefElevations(els) {
 // Moving a reference by (dx, dy): nudged so as many of its line ends as possible land on the
 // line ends of what's under it (within a few pixels), when at least three do.
 function refSnap(r, dx, dy) {
-  const tol = 10 / doc.view.scale, cell = tol;
+  // (it reaches a good way: dropped by hand, it's rarely closer than a finger's width)
+  const tol = 30 / doc.view.scale, cell = tol;
   const mine = []; for (const l of elevView(r).lines) { mine.push(l.pts[0], l.pts[l.pts.length - 1]); }
   if (!mine.length) return [dx, dy];
   const grid = new Map(), key = (x, y) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
@@ -4371,8 +4387,13 @@ function refSnap(r, dx, dy) {
   for (const p of mine) for (const q of near(p[0] + dx, p[1] + dy, tol)) cands.push([q[0] - p[0] - dx, q[1] - p[1] - dy]);
   if (!cands.length) return [dx, dy];
   cands.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
-  let best = null, bestN = 2;
-  for (const c of cands.slice(0, 40)) {
+  // the one where most of its ends land on ends (a few at least, and more than chance)
+  let best = null, bestN = Math.max(3, Math.round(mine.length * 0.04));
+  const seen = new Set();
+  for (const c of cands) {
+    const k = `${Math.round(c[0] * 2)},${Math.round(c[1] * 2)}`;
+    if (seen.has(k)) continue;
+    seen.add(k); if (seen.size > 150) break;
     let n = 0;
     for (const p of mine) if (near(p[0] + dx + c[0], p[1] + dy + c[1], 0.5).length) n++;
     if (n > bestN) { bestN = n; best = c; }
@@ -6029,6 +6050,7 @@ function renderOptionsBar() {
       if (sel.length === 1 && types.has('elev') && sel[0].ref) {
         label('Reference elevation · drag it onto your edited elevation (it snaps when they line up)');
         button('Lock in place', () => { updateSelected((x) => ({ ...x, refLock: true })); selection.clear(); renderOptions(); toast('Locked: taps now go to your elevation. Copy from reference and the other choices are in the bar when nothing is selected.', 5000); }, 'primary');
+        button('Turn 90°', () => updateSelected((x) => turnElev(x, Math.PI / 2)));
         button('Remove reference', () => { deleteSelection(); renderOptions(); }, 'danger');
         break;
       }
@@ -6048,7 +6070,7 @@ function renderOptionsBar() {
           if (n && n > 0) { prefs.elevH = n; savePrefs(); updateSelected((x) => ({ ...x, H: n })); }
         });
         if ((e.hidden || []).length) button(`Bring back ${e.hidden.length} erased line${e.hidden.length > 1 ? 's' : ''}`, () => updateSelected((x) => ({ ...x, hidden: [] })));
-        button('Use as reference', () => { prefs.showRefs = true; savePrefs(); updateSelected((x) => ({ ...x, ref: true, refLock: false })); renderOptions(); toast('Now drag it onto your edited elevation; it snaps when they line up. Then Lock in place.', 5000); });
+        button('Use as reference', () => { prefs.showRefs = true; savePrefs(); updateSelected((x) => ({ ...uprightElev(x), ref: true, refLock: false })); renderOptions(); toast('Now drag it onto your edited elevation; it snaps when they line up. Then Lock in place.', 5000); });
         button('Detach…', () => { if (confirm('Turn this elevation into plain lines, each one on its own? It will no longer follow the plan (and Arrange elevations will no longer move it).')) detachElevation(e); });
         label('Tap a wall on it to set its height · draw on it to add detail · erase its lines to hide them');
         break;
