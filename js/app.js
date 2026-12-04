@@ -19,6 +19,7 @@ import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, p
 import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
 import { saveDrawing, getDrawing, deleteDrawing, listDrawings, requestPersistence } from './store.js';
+import { create3DView } from './view3d.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#canvas');
@@ -278,10 +279,12 @@ function fitView() {
 
 // ---------- rendering ----------
 let renderQueued = false;
+let view3d = null; // (the 3D view, made at the end)
 function requestRender() {
   if (renderQueued) return;
   renderQueued = true;
   requestAnimationFrame(() => { renderQueued = false; render(); });
+  if (view3d) view3d.poke();
 }
 
 // How much an on-screen annotation grows or shrinks at zoom s (pixels an inch): 1 at 1/4" = 1'-0"
@@ -7374,4 +7377,14 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveN
 })();
 
 // Expose for debugging in the browser console.
-window.__sketch = { get doc() { return doc; }, prefs, render: requestRender, selection, setTool, commit, dimSnap, withAttachedDims, hitCandidates, elevView };
+// ---------- 3D view ----------
+// (full screen, or beside the plan: there it follows the plan as you draw)
+view3d = create3DView($('#view3d'), {
+  getSite: () => { if (!doc) return null; ensureFloors(doc); setRoofWalls(planWalls()); return siteOf(doc); },
+  getKey: () => doc && doc.elements,
+  onMode: (m) => { document.body.classList.toggle('v3-full', m === 'full'); document.body.classList.toggle('v3-split', m === 'split'); },
+  toast: (t) => toast(t),
+});
+$('#btn-3d').addEventListener('click', () => { if (view3d.isOpen() && view3d.layout() === 'split') view3d.close(); else view3d.open(); });
+
+window.__sketch = { get doc() { return doc; }, get view3d() { return view3d; }, prefs, render: requestRender, selection, setTool, commit, dimSnap, withAttachedDims, hitCandidates, elevView };

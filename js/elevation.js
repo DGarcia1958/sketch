@@ -118,6 +118,125 @@ export const DEFAULT_LOOK = {
 // site (optional): { floors: [{ id, name, level, height, elements }], spots: [{ p, z }] }: the floors
 // (stacked, each at its level, with its level zones) and the ground's spot elevations. Without it,
 // elements is a single floor at 0 on flat ground.
+// How high walls rise, from the roofs and ceilings over them (shared by elevations and the 3D view).
+// centers: wall id -> centreline; floorOfId: element id -> its floor ({ level, height, elements }).
+export function heightRules(roofs, floors, centers, floorOfId) {
+  // Where a wall at plan point p meets the roof: a parapet's top, if it's under a parapet edge;
+  // else the roof's underside, if it's under a roof; else null (its own height). (pad: extra reach)
+  // The ceiling a wall under a roof meets: a low-slope roof's ceiling is flat, at the highest point
+  // of its underside (so under a porch the wall runs straight up to the bottom of the roof's edge
+  // band); a pitched roof's follows its slope.
+  const lowSlope = (g) => g.lines.every((l) => l.gable || l.pitch < 2 / 12);
+  const flatUnder = new Map();
+  const ceilingAt = (p, pad, list = roofs) => {
+    let z = null;
+    for (const rf of list) {
+      if (!underRoof([rf], p, pad)) continue;
+      const g = roofGeometry(rf);
+      let v;
+      // (but a wall along an edge without a parapet — an eave — meets the roof where it is)
+      const atEave = g.lines.some((l) => !l.parapet && segDist(p, l.A, l.B) <= pad + 1);
+      if (lowSlope(g) && !atEave) { if (!flatUnder.has(rf.id)) flatUnder.set(rf.id, Math.max(...g.plateLine.map((q) => g.underAt(q)))); v = flatUnder.get(rf.id); }
+      else v = g.inside(p) ? g.underAt(p) : null;
+      if (v != null && (z == null || v > z)) z = v;
+    }
+    return z;
+  };
+  // A parapet's top, for a wall running along under it: (u: the wall's direction there) only a
+  // parapet running the same way, and only along its length (a wall crossing under a parapet's line,
+  // or carrying on past its end, isn't the wall it stands on)
+  const parapetTopAlong = (w, p, u, reach) => {
+    let top = null;
+    const Lu = Math.hypot(u[0], u[1]) || 1;
+    for (const rf of roofs) for (const q of roofGeometry(rf).parapets) {
+      const v = [q.B[0] - q.A[0], q.B[1] - q.A[1]], L = Math.hypot(v[0], v[1]) || 1;
+      if (Math.abs(u[0] * v[1] - u[1] * v[0]) / (Lu * L) > 0.15) continue;
+      const t = ((p[0] - q.A[0]) * v[0] + (p[1] - q.A[1]) * v[1]) / (L * L);
+      const along = Math.max(1, w.thick / 2) / L;
+      if (t < -along || t > 1 + along) continue;
+      if (Math.abs((p[0] - q.A[0]) * v[1] - (p[1] - q.A[1]) * v[0]) / L > reach) continue;
+      if (top == null || q.top > top) top = q.top;
+    }
+    return top;
+  };
+  const roofTopAt = (w, p, pad = 0, u = null) => {
+    const pt = u ? parapetTopAlong(w, p, u, w.thick + 2 + pad) : parapetTopAt(roofs, p, w.thick + 2 + pad);
+    if (pt != null) return pt;
+    if (!underRoof(roofs, p, w.thick + 1 + pad)) return null;
+    return ceilingAt(p, w.thick + 1 + pad) ?? roofZ(roofs, p, true);
+  };
+  // A short wall (a column, a pier) rises as a whole to the underside of the roof over any part of
+  // it, so its top comes out level and it meets the roof structure above it (a parapet's band
+  // over it is drawn by the roof).
+  const shortTops = new Map();
+  const shortTop = (w) => {
+    if (shortTops.has(w.id)) return shortTops.get(w.id);
+    // (short: under 5' long, or a small closed shape like a column's box: under 4' across)
+    const c = centers.get(w.id); let L = 0; for (let i = 1; i < c.length; i++) L += Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]);
+    const xs = c.map((q) => q[0]), ys = c.map((q) => q[1]), across = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    let v;
+    if (L >= 60 && across >= 48) v = undefined; // (not short)
+    else {
+      const pts = [...c, ...offsetPolyline(c, w.thick / 2, false), ...offsetPolyline(c, -w.thick / 2, false)];
+      const tops = pts.map((q) => (underRoof(roofs, q, w.thick + 5) ? ceilingAt(q, w.thick + 5) : null)).filter((z) => z != null);
+      v = tops.length ? Math.max(...tops) : null;
+    }
+    shortTops.set(w.id, v); return v;
+  };
+  // Ceilings. A full-height wall rises to the ceiling on either side of it (the higher one). The
+  // ceiling over a spot: a ceiling area's there (flat, following the roof, or sloped), else the
+  // underside of a roof whose ceiling follows it, else the floor's own ceiling height.
+  // (roofs drawn before ceilings could be chosen: their ceiling follows the roof)
+  const followRoofs = roofs.filter((rf) => rf.ceiling !== 'default');
+  const ceilAreas = new Map(floors.map((fl) => [fl, fl.elements.filter((e) => e.type === 'ceiling' && e.pts && e.pts.length >= 3)]));
+  const anyCeil = [...ceilAreas.values()].some((a) => a.length);
+  const ceilingOver = (fl, q, base) => {
+    const list = ceilAreas.get(fl) || [];
+    for (let i = list.length - 1; i >= 0; i--) { // (the last drawn is on top)
+      const cz = list[i];
+      if (!inPoly(q, cz.pts)) continue;
+      if (cz.kind === 'roof') return roofs.length ? ceilingAt(q, 0) : null;
+      if (cz.kind === 'sloped') {
+        const k = cz.low || 0, A = cz.pts[k % cz.pts.length], B = cz.pts[(k + 1) % cz.pts.length];
+        const L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
+        const off = Math.abs(((q[0] - A[0]) * (B[1] - A[1]) - (q[1] - A[1]) * (B[0] - A[0])) / L);
+        return base + (cz.h || 96) + ((cz.pitch || 0) / 12) * off;
+      }
+      return base + (cz.h || 96);
+    }
+    return followRoofs.length && underRoof(followRoofs, q, 0) ? ceilingAt(q, 0, followRoofs) : null;
+  };
+  // Along the outside of a roof (its plate line) a wall bears the roof: it rises to meet it (an eave, a gable's rake).
+  const bearsRoof = (w, p) => roofs.some((rf) => { const P = roofGeometry(rf).plateLine; return P.some((a, i) => segDist(p, a, P[(i + 1) % P.length]) <= w.thick + 2); });
+  return { roofs, floors, centers, floorOfId, anyCeil, shortTop, parapetTopAlong, bearsRoof, roofTopAt, ceilingOver };
+}
+// A full-height wall's top at plan point p (u: the wall's direction there; bot, top: its floor and
+// its own top without roofs or ceilings).
+export function wallTopAt(HR, w, p, u, bot, top) {
+  const { roofs, floors, centers, floorOfId, anyCeil, shortTop, parapetTopAlong, bearsRoof, roofTopAt, ceilingOver } = HR;
+  if (w.h > 0 || w.partial || (!roofs.length && !anyCeil)) return top;
+  if (roofs.length) {
+    const st = shortTop(w);
+    if (st != null) return st;
+  }
+  if (roofs.length) {
+    const pt = parapetTopAlong(w, p, u, w.thick + 2);
+    if (pt != null) return pt;
+  }
+  let z = roofs.length && bearsRoof(w, p) ? roofTopAt(w, p, 0, u) : null;
+  // the ceilings on its two sides
+  const cc = centers.get(w.id), c = closestOnPolyline(p, cc);
+  const a = cc[c.seg], b = cc[Math.min(c.seg + 1, cc.length - 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const nn = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L], reach = w.thick / 2 + 1.5;
+  const fl = floorOfId.get(w.id) || floors[0];
+  for (const sd of [1, -1]) {
+    const q = [c.point[0] + nn[0] * sd * reach, c.point[1] + nn[1] * sd * reach];
+    const cz = ceilingOver(fl, q, bot) ?? top;
+    if (z == null || cz > z) z = cz;
+  }
+  return z == null ? top : z;
+}
+
 export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter, look = DEFAULT_LOOK, site = null, opts = {}) {
   look = { ...DEFAULT_LOOK, ...look };
   // Heights are worked out from the main floor (at 0 here) whatever level it's given (a 100'-0" datum,
@@ -260,117 +379,8 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
   // Under a roof, a wall (without its own height) rises or stops to meet it: gable ends fill the
   // triangle under the rakes. (planAt: the point on a face at x, in the plan)
   const planAt = (f, x) => { const z = depthAt(f, x); return [r[0] * x + d[0] * z, r[1] * x + d[1] * z]; };
-  // Where a wall at plan point p meets the roof: a parapet's top, if it's under a parapet edge;
-  // else the roof's underside, if it's under a roof; else null (its own height). (pad: extra reach)
-  // The ceiling a wall under a roof meets: a low-slope roof's ceiling is flat, at the highest point
-  // of its underside (so under a porch the wall runs straight up to the bottom of the roof's edge
-  // band); a pitched roof's follows its slope.
-  const lowSlope = (g) => g.lines.every((l) => l.gable || l.pitch < 2 / 12);
-  const flatUnder = new Map();
-  const ceilingAt = (p, pad, list = roofs) => {
-    let z = null;
-    for (const rf of list) {
-      if (!underRoof([rf], p, pad)) continue;
-      const g = roofGeometry(rf);
-      let v;
-      // (but a wall along an edge without a parapet — an eave — meets the roof where it is)
-      const atEave = g.lines.some((l) => !l.parapet && segDist(p, l.A, l.B) <= pad + 1);
-      if (lowSlope(g) && !atEave) { if (!flatUnder.has(rf.id)) flatUnder.set(rf.id, Math.max(...g.plateLine.map((q) => g.underAt(q)))); v = flatUnder.get(rf.id); }
-      else v = g.inside(p) ? g.underAt(p) : null;
-      if (v != null && (z == null || v > z)) z = v;
-    }
-    return z;
-  };
-  // A parapet's top, for a wall running along under it: (u: the wall's direction there) only a
-  // parapet running the same way, and only along its length (a wall crossing under a parapet's line,
-  // or carrying on past its end, isn't the wall it stands on)
-  const parapetTopAlong = (w, p, u, reach) => {
-    let top = null;
-    const Lu = Math.hypot(u[0], u[1]) || 1;
-    for (const rf of roofs) for (const q of roofGeometry(rf).parapets) {
-      const v = [q.B[0] - q.A[0], q.B[1] - q.A[1]], L = Math.hypot(v[0], v[1]) || 1;
-      if (Math.abs(u[0] * v[1] - u[1] * v[0]) / (Lu * L) > 0.15) continue;
-      const t = ((p[0] - q.A[0]) * v[0] + (p[1] - q.A[1]) * v[1]) / (L * L);
-      const along = Math.max(1, w.thick / 2) / L;
-      if (t < -along || t > 1 + along) continue;
-      if (Math.abs((p[0] - q.A[0]) * v[1] - (p[1] - q.A[1]) * v[0]) / L > reach) continue;
-      if (top == null || q.top > top) top = q.top;
-    }
-    return top;
-  };
-  const roofTopAt = (w, p, pad = 0, u = null) => {
-    const pt = u ? parapetTopAlong(w, p, u, w.thick + 2 + pad) : parapetTopAt(roofs, p, w.thick + 2 + pad);
-    if (pt != null) return pt;
-    if (!underRoof(roofs, p, w.thick + 1 + pad)) return null;
-    return ceilingAt(p, w.thick + 1 + pad) ?? roofZ(roofs, p, true);
-  };
-  // A short wall (a column, a pier) rises as a whole to the underside of the roof over any part of
-  // it, so its top comes out level and it meets the roof structure above it (a parapet's band
-  // over it is drawn by the roof).
-  const shortTops = new Map();
-  const shortTop = (w) => {
-    if (shortTops.has(w.id)) return shortTops.get(w.id);
-    // (short: under 5' long, or a small closed shape like a column's box: under 4' across)
-    const c = centerOf(w); let L = 0; for (let i = 1; i < c.length; i++) L += Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]);
-    const xs = c.map((q) => q[0]), ys = c.map((q) => q[1]), across = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-    let v;
-    if (L >= 60 && across >= 48) v = undefined; // (not short)
-    else {
-      const pts = [...c, ...offsetPolyline(c, w.thick / 2, false), ...offsetPolyline(c, -w.thick / 2, false)];
-      const tops = pts.map((q) => (underRoof(roofs, q, w.thick + 5) ? ceilingAt(q, w.thick + 5) : null)).filter((z) => z != null);
-      v = tops.length ? Math.max(...tops) : null;
-    }
-    shortTops.set(w.id, v); return v;
-  };
-  // Ceilings. A full-height wall rises to the ceiling on either side of it (the higher one). The
-  // ceiling over a spot: a ceiling area's there (flat, following the roof, or sloped), else the
-  // underside of a roof whose ceiling follows it, else the floor's own ceiling height.
-  // (roofs drawn before ceilings could be chosen: their ceiling follows the roof)
-  const followRoofs = roofs.filter((rf) => rf.ceiling !== 'default');
-  const ceilAreas = new Map(floors.map((fl) => [fl, fl.elements.filter((e) => e.type === 'ceiling' && e.pts && e.pts.length >= 3)]));
-  const anyCeil = [...ceilAreas.values()].some((a) => a.length);
-  const ceilingOver = (fl, q, base) => {
-    const list = ceilAreas.get(fl) || [];
-    for (let i = list.length - 1; i >= 0; i--) { // (the last drawn is on top)
-      const cz = list[i];
-      if (!inPoly(q, cz.pts)) continue;
-      if (cz.kind === 'roof') return roofs.length ? ceilingAt(q, 0) : null;
-      if (cz.kind === 'sloped') {
-        const k = cz.low || 0, A = cz.pts[k % cz.pts.length], B = cz.pts[(k + 1) % cz.pts.length];
-        const L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
-        const off = Math.abs(((q[0] - A[0]) * (B[1] - A[1]) - (q[1] - A[1]) * (B[0] - A[0])) / L);
-        return base + (cz.h || 96) + ((cz.pitch || 0) / 12) * off;
-      }
-      return base + (cz.h || 96);
-    }
-    return followRoofs.length && underRoof(followRoofs, q, 0) ? ceilingAt(q, 0, followRoofs) : null;
-  };
-  // Along the outside of a roof (its plate line) a wall bears the roof: it rises to meet it (an eave, a gable's rake).
-  const bearsRoof = (w, p) => roofs.some((rf) => { const P = roofGeometry(rf).plateLine; return P.some((a, i) => segDist(p, a, P[(i + 1) % P.length]) <= w.thick + 2); });
-  const topAt = (f, x) => {
-    if (f.w.h > 0 || f.w.partial || (!roofs.length && !anyCeil)) return f.top;
-    if (roofs.length) {
-      const st = shortTop(f.w);
-      if (st != null) return st;
-    }
-    const p = planAt(f, x), u = f.side ? f.dir : [-f.dir[1], f.dir[0]]; // (an end face runs across its wall)
-    if (roofs.length) {
-      const pt = parapetTopAlong(f.w, p, u, f.w.thick + 2);
-      if (pt != null) return pt;
-    }
-    let z = roofs.length && bearsRoof(f.w, p) ? roofTopAt(f.w, p, 0, u) : null;
-    // the ceilings on its two sides
-    const c = closestOnPolyline(p, centers.get(f.w.id)), cc = centers.get(f.w.id);
-    const a = cc[c.seg], b = cc[Math.min(c.seg + 1, cc.length - 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    const nn = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L], reach = f.w.thick / 2 + 1.5;
-    const fl = floorOfId.get(f.w.id) || floors[0];
-    for (const sd of [1, -1]) {
-      const q = [c.point[0] + nn[0] * sd * reach, c.point[1] + nn[1] * sd * reach];
-      const cz = ceilingOver(fl, q, f.bot) ?? f.top;
-      if (z == null || cz > z) z = cz;
-    }
-    return z == null ? f.top : z;
-  };
+  const HR = heightRules(roofs, floors, centers, floorOfId);
+  const topAt = (f, x) => wallTopAt(HR, f.w, planAt(f, x), f.side ? f.dir : [-f.dir[1], f.dir[0]], f.bot, f.top); // (an end face runs across its wall)
   // The ground: a section cut just in front of the nearest wall at each sample (flat at 0 without spots)
   const ground = new Array(n).fill(0);
   // where a patio's front edge is seen: its top there, and the ground just in front of it (gline: the ground line drawn)
