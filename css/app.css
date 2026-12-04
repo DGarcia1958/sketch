@@ -254,10 +254,10 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 #move-badge[hidden] { display: none; }
 
 /* length box: the last run of a line or wall just drawn */
-#len-box { position: fixed; z-index: 45; display: flex; align-items: center; gap: 8px; background: rgba(14,26,48,0.95); border: 1px solid rgba(255,209,102,0.9); border-radius: 10px; padding: 6px 8px; color: #ffd166; font: 600 14px -apple-system, Helvetica, sans-serif; }
-#len-box[hidden] { display: none; }
-#len-box input { width: 92px; font: 600 16px -apple-system, Helvetica, sans-serif; padding: 5px 8px; border-radius: 6px; border: 1px solid #3a5a8a; background: #0b1a33; color: #fff; }
-#len-box .btn { padding: 5px 12px; }
+#len-box, #rect-box { position: fixed; z-index: 45; display: flex; align-items: center; gap: 8px; background: rgba(14,26,48,0.95); border: 1px solid rgba(255,209,102,0.9); border-radius: 10px; padding: 6px 8px; color: #ffd166; font: 600 14px -apple-system, Helvetica, sans-serif; }
+#len-box[hidden], #rect-box[hidden] { display: none; }
+#len-box input, #rect-box input { width: 92px; font: 600 16px -apple-system, Helvetica, sans-serif; padding: 5px 8px; border-radius: 6px; border: 1px solid #3a5a8a; background: #0b1a33; color: #fff; }
+#len-box .btn, #rect-box .btn { padding: 5px 12px; }
 
 /* an instruction in the toast stands out in the accent yellow */
 #toast.do { color: var(--accent); border: 1px solid var(--accent); font-weight: 600; }

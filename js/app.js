@@ -297,6 +297,7 @@ function render() {
   if (!doc) return;
   const v = doc.view;
   if (lenEdit) placeLenBox();
+  if (rectEdit) placeRectBox();
   // (Export: the picked sheet's own floor, or the roof plan)
   const els = preview || (prefs.tool === 'export' ? sheetElements(curSheet()) : doc.elements);
   // Export preview in White: black lines on white, as it will print
@@ -1335,6 +1336,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (e.button !== 0 && e.pointerType === 'mouse') return;
   if (lenEdit) closeLenBox();
+  if (rectEdit) closeRectBox();
   if (matchPick) { const wp = toWorld(sx, sy); setTimeout(() => doMatch(wp), 0); return; }
   if (breakPick) { const wp = toWorld(sx, sy); setTimeout(() => breakAt(wp), 0); return; }
   if (alignPick) { const wp = toWorld(sx, sy); setTimeout(() => alignAt(wp), 0); return; }
@@ -1778,6 +1780,65 @@ lenInput.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') closeLenBox();
 });
 lenBox.querySelector('button').addEventListener('click', (e) => { e.stopPropagation(); applyLenBox(); });
+
+// After a rectangle is drawn, its width and depth can be typed (the corner it was started from stays put).
+let rectEdit = null; // { id, anchor, sx, sy }
+const rectBox = document.createElement('div');
+rectBox.id = 'rect-box'; rectBox.hidden = true;
+rectBox.innerHTML = '<span>Width</span><input type="text" inputmode="text" autocomplete="off" autocorrect="off" spellcheck="false"><span>×</span><span>Depth</span><input type="text" inputmode="text" autocomplete="off" autocorrect="off" spellcheck="false"><button class="btn">Set</button>';
+document.body.append(rectBox);
+const [rectW, rectD] = rectBox.querySelectorAll('input');
+rectBox.addEventListener('pointerdown', (e) => e.stopPropagation());
+function closeRectBox() { rectEdit = null; rectBox.hidden = true; rectW.blur(); rectD.blur(); }
+// a rectangle's outside box (walls: their outside faces)
+function rectOuter(el) {
+  const xs = el.pts.map((q) => q[0]), ys = el.pts.map((q) => q[1]);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+function openRectBox(id, a, b) {
+  const el = doc.elements.find((x) => x.id === id);
+  if (!el) return;
+  rectEdit = { id, anchor: [a[0], a[1]], sx: b[0] >= a[0] ? 1 : -1, sy: b[1] >= a[1] ? 1 : -1 };
+  const o = rectOuter(el);
+  rectW.value = formatInches(o.x1 - o.x0); rectD.value = formatInches(o.y1 - o.y0);
+  rectBox.hidden = false;
+  placeRectBox();
+}
+function placeRectBox() {
+  if (!rectEdit) return;
+  const el = doc.elements.find((x) => x.id === rectEdit.id);
+  if (!el) { closeRectBox(); return; }
+  const o = rectOuter(el), m = toScreen([(o.x0 + o.x1) / 2, o.y1]);
+  const r = canvas.getBoundingClientRect();
+  rectBox.style.left = `${Math.max(8, Math.min(innerWidth - 400, r.left + m[0] - 180))}px`;
+  rectBox.style.top = `${Math.max(8, Math.min(innerHeight - 60, r.top + m[1] + 16))}px`;
+}
+function applyRectBox() {
+  if (!rectEdit) return;
+  const el = doc.elements.find((x) => x.id === rectEdit.id);
+  const W = parseLength(rectW.value), D = parseLength(rectD.value);
+  if (!el || !W || !D || W <= 0 || D <= 0) { toast('Type sizes like 12\'6, 42 or 3\'-6 1/2"'); return; }
+  const wall = el.type === 'wall';
+  if (wall && (W <= el.thick * 2 || D <= el.thick * 2)) { toast('Too small for walls that thick'); return; }
+  const { anchor: A, sx, sy } = rectEdit;
+  const pts = rectPts(A, [A[0] + sx * W, A[1] + sy * D], wall ? el.thick / 2 : 0);
+  const next = wall ? faceWall({ ...el, pts, just: 'center' }) : { ...el, pts };
+  commit(doc.elements.map((x) => (x.id === el.id ? next : x)));
+  toast(`Set to ${formatInches(W)} × ${formatInches(D)}`);
+  closeRectBox(); requestRender();
+}
+for (const inp of [rectW, rectD]) inp.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') { e.preventDefault(); if (inp === rectW) { rectD.focus(); rectD.select(); } else applyRectBox(); }
+  else if (e.key === 'Escape') closeRectBox();
+  else if (e.key === 'Tab') { e.preventDefault(); (inp === rectW ? rectD : rectW).focus(); }
+});
+rectBox.querySelector('button').addEventListener('click', (e) => { e.stopPropagation(); applyRectBox(); });
+// a rectangle's points from two opposite corners (h: half a wall in from the outside faces)
+function rectPts(a, b, h) {
+  const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+  return [[x0 + h, y0 + h], [x1 - h, y0 + h], [x1 - h, y1 - h], [x0 + h, y1 - h], [x0 + h, y0 + h]];
+}
 
 function finishStroke(raw) {
   let sctx = snapCtxCache || buildSnapCtx();
@@ -2454,11 +2515,12 @@ function finishRect(a, b) {
   if (wall) ensureCeiling();
   // Walls: the box you drag is the outside faces; the centreline sits half a wall inside it.
   const h = wall ? prefs.wallThick / 2 : 0;
-  const pts = [[x0 + h, y0 + h], [x1 - h, y0 + h], [x1 - h, y1 - h], [x0 + h, y1 - h], [x0 + h, y0 + h]];
+  const pts = rectPts(a, b, h);
   const el = wall
     ? { id: uid(), type: 'wall', pts, thick: prefs.wallThick, just: 'center', sketch: false }
     : { id: uid(), type: 'line', pts, weight: prefs.weight, sketch: false, ...(prefs.dash !== 'solid' ? { dash: prefs.dash } : {}) };
   commit([...doc.elements, wall ? faceWall(el) : el]);
+  openRectBox(el.id, a, b);
 }
 
 // A wall drawn by its centreline is kept by its outer face (the longer one: outside its turns,
@@ -5497,6 +5559,7 @@ window.addEventListener('keydown', (e) => {
   // a length typed right after drawing goes into the length box
   if (lenEdit && !mod && /^[0-9.'"\/ -]$/.test(e.key) && document.activeElement !== lenInput) { e.preventDefault(); lenInput.value = e.key; lenInput.focus(); return; }
   if (lenEdit && !mod && e.key === 'Escape') { closeLenBox(); return; }
+  if (rectEdit && !mod && e.key === 'Escape') { closeRectBox(); return; }
   const selecting = prefs.tool === 'select' && selection.size;
   if (arrow && !mod && selecting) {
     e.preventDefault();
@@ -5590,6 +5653,7 @@ function nudgeSelection(dx, dy) {
 // ---------- toolbar ----------
 function setTool(t) {
   if (lenEdit) closeLenBox();
+  if (rectEdit) closeRectBox();
   breakPick = null; alignPick = null;
   prefs.tool = t; savePrefs();
   texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
