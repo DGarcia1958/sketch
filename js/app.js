@@ -420,6 +420,31 @@ function render() {
     }
     ctx.restore();
   }
+  // Ceiling tool: every ceiling area on this floor, plus the one being traced
+  if (prefs.tool === 'ceiling') {
+    for (const a of els) {
+      if (a.type !== 'ceiling' || !a.pts || a.pts.length < 3) continue;
+      const on = a.id === ceilPick;
+      ctx.save();
+      pathPolyline(ctx, a.pts, true);
+      ctx.fillStyle = on ? 'rgba(147,197,253,0.24)' : 'rgba(147,197,253,0.12)'; ctx.fill();
+      ctx.setLineDash([7 / v.scale, 4 / v.scale]); ctx.strokeStyle = 'rgba(147,197,253,0.95)'; ctx.lineWidth = (on ? 2 : 1.3) / v.scale; ctx.stroke();
+      if (on && a.kind === 'sloped') { // its low edge, bold
+        const k = a.low || 0, A = a.pts[k % a.pts.length], B = a.pts[(k + 1) % a.pts.length];
+        ctx.setLineDash([]); ctx.lineWidth = 4 / v.scale; ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+      }
+      let cx = 0, cy = 0; for (const q of a.pts) { cx += q[0]; cy += q[1]; } cx /= a.pts.length; cy /= a.pts.length;
+      ctx.setLineDash([]); ctx.fillStyle = 'rgba(191,219,254,1)'; ctx.font = `${12 / v.scale}px -apple-system, Helvetica, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(ceilLabel(a), cx, cy);
+      ctx.restore();
+    }
+    if (ceilPts.length) {
+      ctx.save(); ctx.strokeStyle = 'rgba(147,197,253,1)'; ctx.lineWidth = 2 / v.scale; ctx.setLineDash([6 / v.scale, 4 / v.scale]);
+      pathPolyline(ctx, ceilPts, false); ctx.stroke();
+      ctx.fillStyle = '#fff'; for (const q of ceilPts) { ctx.beginPath(); ctx.arc(q[0], q[1], 4 / v.scale, 0, Math.PI * 2); ctx.fill(); }
+      ctx.restore();
+    }
+  }
   // Area tool: every area shown, plus the one being traced
   if (prefs.tool === 'area') {
     const sa = selectedArea();
@@ -1336,6 +1361,9 @@ canvas.addEventListener('pointerdown', (e) => {
         }
       }
       break;
+    case 'ceiling':
+      tapStart = { sp: [sx, sy], wp };
+      break;
     case 'area': {
       const sa = selectedArea();
       if (sa && !areaPts.length) {
@@ -1575,7 +1603,7 @@ function endPointer(e, cancelled) {
       } else preview = null;
       break;
     }
-    case 'text': case 'furn': case 'area': case 'roof': {
+    case 'text': case 'furn': case 'area': case 'roof': case 'ceiling': {
       if (prefs.tool === 'roof' && roofDrag) {
         const rd = roofDrag; roofDrag = null;
         if (roofBad && roofBad.live) roofBad = null;
@@ -1605,6 +1633,7 @@ function endPointer(e, cancelled) {
       if (prefs.tool === 'text') textTap(wp0);
       else if (prefs.tool === 'furn') placeFurniture(wp0);
       else if (prefs.tool === 'roof') roofTap(wp0);
+      else if (prefs.tool === 'ceiling') ceilTap(wp0);
       else areaTap(wp0);
       break;
     }
@@ -1758,6 +1787,7 @@ function finishStroke(raw) {
   // shortest stroke kept: 14 px on screen, but never more than 1 1/2" (walls: their thickness)
   const minLen = Math.max(Math.min(14 / doc.view.scale, 1), prefs.tool === 'wall' ? prefs.wallThick : 0);
   if (polylineLength(result.pts) < minLen) return; // an accidental touch, not a stroke
+  if (prefs.tool === 'wall' && !prefs.wallPartial) ensureCeiling();
   // (a short stroke that snapped back onto itself: nothing to keep)
   {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -2074,6 +2104,51 @@ function buildFurnPanel() {
 function openFurnPanel() { buildFurnPanel(); closePopovers(); furnPanel.hidden = false; }
 furnPanel.addEventListener('pointerdown', (e) => e.stopPropagation());
 
+// ---------- ceiling tool ----------
+// Ceiling areas: where a ceiling isn't the floor's ceiling height (or the roof's underside). Made by
+// tapping a room, or by tracing corners. Each is flat at a height, follows the roof, or slopes up
+// from one of its edges (its low edge) at a pitch. Seen only while the Ceiling tool is on.
+let ceilPts = [];      // corners traced so far
+let ceilPick = null;   // the ceiling area picked
+let ceilLowTap = false; // picking a sloped ceiling's low edge
+const ceilFloorH = () => { const f = curFloor(); return f && f.height > 0 ? f.height : prefs.lastCeiling || 108; };
+function ceilLabel(c) {
+  return c.kind === 'roof' ? 'CLG follows roof' : c.kind === 'sloped' ? `CLG ${formatInches(c.h || 96)} sloping ${c.pitch || 0}:12` : `CLG ${formatInches(c.h || 96)}`;
+}
+function makeCeiling(pts) {
+  const a = prompt('Ceiling height here (flat; you can make it follow the roof or slope after)', formatInches(prefs.ceilH || ceilFloorH()));
+  const h = a == null ? null : parseLength(a);
+  if (!(h > 0)) return;
+  prefs.ceilH = h; savePrefs();
+  const el = { id: uid(), type: 'ceiling', pts, kind: 'flat', h };
+  commit([...doc.elements, el]);
+  ceilPick = el.id; ceilPts = [];
+  renderOptions(); requestRender();
+}
+function ceilTap(wp) {
+  const cur = doc.elements.find((e) => e.id === ceilPick && e.type === 'ceiling');
+  if (cur && ceilLowTap) {
+    // the edge nearest the tap is the low side
+    let best = -1, bd = Infinity;
+    cur.pts.forEach((a, i) => { const b = cur.pts[(i + 1) % cur.pts.length], d = closestOnPolyline(wp, [a, b]).d; if (d < bd) { bd = d; best = i; } });
+    ceilLowTap = false;
+    if (best >= 0 && bd * doc.view.scale < 40) commit(doc.elements.map((e) => (e.id === cur.id ? { ...e, low: best } : e)));
+    renderOptions(); requestRender(); return;
+  }
+  if (ceilPts.length) {
+    const p = dimSnap(wp);
+    if (ceilPts.length >= 3 && dist(p, ceilPts[0]) * doc.view.scale < 14) { makeCeiling(ceilPts.slice()); return; }
+    ceilPts.push(p); renderOptions(); requestRender(); return;
+  }
+  const hit = [...doc.elements].reverse().find((e) => e.type === 'ceiling' && pointInPolygon(wp, e.pts));
+  if (hit) { ceilPick = ceilPick === hit.id ? null : hit.id; renderOptions(); requestRender(); return; }
+  ceilPick = null;
+  if (prefs.ceilTrace) { ceilPts = [dimSnap(wp)]; renderOptions(); requestRender(); return; }
+  const room = computeRoom(doc.elements, wp);
+  if (!room) { toast('No closed room here: walls must enclose it. Or switch to Trace corners.'); renderOptions(); return; }
+  makeCeiling(room.pts.map((q) => [q[0], q[1]]));
+}
+
 // ---------- area tool ----------
 let areaPts = [];      // corners tapped so far
 let areaDrag = null;   // dragging a corner of the selected area { id, idx }
@@ -2288,8 +2363,14 @@ function finishRoof() {
   if (roofPts.length >= 3) {
     const real = doc.floors.filter((x) => !x.roof);
     const f = curFloor().roof ? real.reduce((a, b) => ((b.level || 0) > (a.level || 0) ? b : a), real[0]) : curFloor();
-    const plate = (f.level || 0) + (f.height > 0 ? f.height : prefs.elevH || 108);
-    let el = { id: uid(), type: 'roof', pts: roofPts.slice(), plate, thick: prefs.roofThick ?? 10, overhang: prefs.roofOverhang ?? 12, pitch: prefs.roofPitch || 4, parapetH: 30, edges: roofPts.map(() => ({ kind: 'eave' })) };
+    let plate = (f.level || 0) + (f.height > 0 ? f.height : prefs.elevH || 108);
+    { // (each roof asks where it sits: its plate, prefilled with the floor's ceiling height)
+      const dl = mainLevel();
+      const n = askLevel(`Plate height for this roof: top of the walls it bears on, from the main floor (FF ${fmtLevel(dl)})`, plate - dl);
+      if (n == null) { roofPts = []; renderOptions(); requestRender(); return; }
+      plate = n + dl;
+    }
+    let el = { id: uid(), type: 'roof', pts: roofPts.slice(), plate, ceiling: 'default', thick: prefs.roofThick ?? 10, overhang: prefs.roofOverhang ?? 12, pitch: prefs.roofPitch || 4, parapetH: 30, edges: roofPts.map(() => ({ kind: 'eave' })) };
     // (an outline with an inside corner can't be a hip roof: it starts as a low-slope one)
     const inside = !convexPoly(el.pts);
     if (inside) el = { ...shapeRoof(el, 'shed'), form: 'shed', pitch: Math.min(el.pitch, 0.25) };
@@ -2308,11 +2389,23 @@ function rectSnap(p) {
   if (prefs.rectKind === 'wall') return dimSnap(p);
   return snapPoint(p, buildSnapCtx(null, 'line'), { grid: true }).point;
 }
+// A floor's ceiling height (full-height walls rise to it): asked when its first wall is drawn.
+function ensureCeiling() {
+  const f = curFloor();
+  if (!f || f.roof || f.height > 0) return;
+  const a = prompt(`Ceiling height on ${f.name} (full-height walls rise to it; change it any time in Levels)`, formatInches(prefs.lastCeiling || 108));
+  const n = a == null ? null : parseLength(a);
+  if (!(n > 0)) return;
+  prefs.lastCeiling = n; savePrefs();
+  doc.floors = doc.floors.map((x) => (x.id === f.id ? { ...x, height: n } : x));
+  scheduleSave(); syncLevelsLabel();
+}
 function finishRect(a, b) {
   const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
   if ((x1 - x0) * doc.view.scale < 8 || (y1 - y0) * doc.view.scale < 8) return;
   const wall = prefs.rectKind === 'wall';
   if (wall && (x1 - x0 <= prefs.wallThick * 2 || y1 - y0 <= prefs.wallThick * 2)) { toast('Too small for walls that thick'); return; }
+  if (wall) ensureCeiling();
   // Walls: the box you drag is the outside faces; the centreline sits half a wall inside it.
   const h = wall ? prefs.wallThick / 2 : 0;
   const pts = [[x0 + h, y0 + h], [x1 - h, y0 + h], [x1 - h, y1 - h], [x0 + h, y1 - h], [x0 + h, y0 + h]];
@@ -4459,7 +4552,7 @@ function openLevelsPanel() {
     }
     row(btn(`${on ? '● ' : ''}${f.name}`, () => { switchFloor(f.id); openLevelsPanel(); }, `grow ${on ? 'on' : ''}`),
       btn(fmtLevel(f.level || 0), () => { const n = askLevel(`Finish floor of ${f.name}, from the main floor`, f.level); if (n != null) { const dz = n - (f.level || 0), shift = (els) => (els || []).map((e) => (e.type === 'flmark' ? { ...e, z: (e.z || 0) + dz } : e)); if (f.id === doc.curFloor) doc.elements = shift(doc.elements); else if (doc.floorEls[f.id]) doc.floorEls = { ...doc.floorEls, [f.id]: shift(doc.floorEls[f.id]) }; doc.floors = doc.floors.map((x) => (x.id === f.id ? { ...x, level: n } : x)); scheduleSave(); openLevelsPanel(); requestRender(); } }),
-      btn(f.height > 0 ? `walls ${formatInches(f.height)}` : 'walls …', () => { const a = prompt(`Usual wall height on ${f.name} (empty: each elevation's)`, f.height > 0 ? formatInches(f.height) : ''); if (a == null) return; const n = a.trim() ? parseLength(a) : null; doc.floors = doc.floors.map((x) => (x.id === f.id ? { ...x, height: n > 0 ? n : null } : x)); scheduleSave(); openLevelsPanel(); requestRender(); }),
+      btn(f.height > 0 ? `ceiling ${formatInches(f.height)}` : 'ceiling …', () => { const a = prompt(`Ceiling height on ${f.name}: full-height walls rise to it (empty: each elevation's)`, f.height > 0 ? formatInches(f.height) : ''); if (a == null) return; const n = a.trim() ? parseLength(a) : null; doc.floors = doc.floors.map((x) => (x.id === f.id ? { ...x, height: n > 0 ? n : null } : x)); scheduleSave(); openLevelsPanel(); requestRender(); }),
       btn('…', () => {
         const a = prompt(`Rename ${f.name} (or type DELETE to remove this floor and what's drawn on it)`, f.name);
         if (a == null) return;
@@ -5197,7 +5290,7 @@ function stretchElements(els, box, dx, dy) {
     if ((e.type === 'spot' || e.type === 'flmark') && inBox(e.p, box)) return { ...e, p: [e.p[0] + dx, e.p[1] + dy] };
     // a roof's corners inside the box come along (so it stays on the walls it was traced round)
     if (e.type === 'roof' && e.pts.some((p) => inBox(p, box))) return { ...e, pts: e.pts.map((p) => (inBox(p, box) ? [p[0] + dx, p[1] + dy] : p)) };
-    if ((e.type === 'patio' || e.type === 'zone') && (e.pts.some((p) => inBox(p, box)) || (e.mark && inBox(e.mark, box)))) return { ...e, pts: e.pts.map((p) => (inBox(p, box) ? [p[0] + dx, p[1] + dy] : p)), ...(e.mark && inBox(e.mark, box) ? { mark: [e.mark[0] + dx, e.mark[1] + dy] } : {}) };
+    if ((e.type === 'patio' || e.type === 'zone' || e.type === 'ceiling') && (e.pts.some((p) => inBox(p, box)) || (e.mark && inBox(e.mark, box)))) return { ...e, pts: e.pts.map((p) => (inBox(p, box) ? [p[0] + dx, p[1] + dy] : p)), ...(e.mark && inBox(e.mark, box) ? { mark: [e.mark[0] + dx, e.mark[1] + dy] } : {}) };
     if (e.type === 'dim') {
       const mv = (p) => (inBox(p, box) ? [p[0] + dx, p[1] + dy] : p);
       if (e.pts) return e.pts.some((p) => inBox(p, box)) ? { ...e, pts: e.pts.map(mv) } : e;
@@ -5307,7 +5400,7 @@ window.addEventListener('keydown', (e) => {
   else if (mod && k === 'd') { e.preventDefault(); duplicateSelection(); }
   else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) (prefs.tool === 'fill' ? deleteFillSelection() : deleteSelection());
   else if (!mod && e.key === 'Escape') { selection.clear(); pendingCut = null; dimChain = []; dimEdit = null; pendingDoor = null; flPick = false; $('#banner').hidden = true; hideChooser(); renderOptions(); requestRender(); }
-  else if (!mod && { v: 1, s: 1, l: 1, w: 1, r: 1, t: 1, x: 1, u: 1, a: 1, d: 1, o: 1, f: 1, e: 1, k: 1 }[k]) setTool({ v: 'select', s: 'stretch', l: 'line', w: 'wall', r: 'rect', t: 'trim', x: 'text', u: 'furn', a: 'area', d: 'dim', o: 'opening', f: 'fill', e: 'erase', k: 'roof' }[k]);
+  else if (!mod && { v: 1, s: 1, l: 1, w: 1, r: 1, t: 1, x: 1, u: 1, a: 1, d: 1, o: 1, f: 1, e: 1, k: 1, c: 1 }[k]) setTool({ v: 'select', s: 'stretch', l: 'line', w: 'wall', r: 'rect', t: 'trim', x: 'text', u: 'furn', a: 'area', d: 'dim', o: 'opening', f: 'fill', e: 'erase', k: 'roof', c: 'ceiling' }[k]);
 });
 window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') spaceDown = false;
@@ -5384,6 +5477,7 @@ function setTool(t) {
   texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
   if (t !== 'export') { viewPick = null; curViewId = null; }
   if (t !== 'area') patioMode = false;
+  if (t !== 'ceiling') { ceilPts = []; ceilPick = null; ceilLowTap = false; }
   if (t !== 'roof') { roofPts = []; roofPick = null; roofEdge = null; roofMixed = null; roofDrag = null; roofCorner = null; }
   if (t !== 'dim') { dimLast = null; dimMeasure = 'auto'; dimEdit = null; }
   document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
@@ -6264,12 +6358,42 @@ function renderOptionsBar() {
           if (nEave) seg(pitchItems.map(([v, t]) => [String(v), `${t}:12`]), () => String(cur.pitch ?? 4), (v) => { if (+v >= 2) { prefs.roofPitch = +v; savePrefs(); } setR({ pitch: +v, edges: edges.map((x) => { const c = { ...x }; delete c.pitch; return c; }) }); });
           { const dl = mainLevel(); button(`Plate ${formatInches(cur.plate)}${dl ? ` (${fmtLevel(cur.plate - dl)} from FF)` : ''}…`, () => { const n = askLevel(`Plate height: top of the walls the roof bears on, from the main floor (FF ${fmtLevel(dl)})`, cur.plate - dl); if (n != null) setR({ plate: n + dl }); }); }
           seg([6, 8, 10, 12, 14].map((n) => [String(n), `${formatInches(n)} thick`]), () => String(cur.thick ?? 10), (v) => { prefs.roofThick = +v; savePrefs(); setR({ thick: +v }); });
+          // the ceiling under it: the floor's ceiling height, or the underside of the roof (older roofs: the roof)
+          seg([['default', `Ceiling at ${(() => { const fh = (doc.floors.find((x) => !x.roof && x.height > 0) || {}).height; return fh ? formatInches(fh) : 'floor height'; })()}`], ['roof', 'Ceiling follows roof']], () => (cur.ceiling === 'default' ? 'default' : 'roof'), (v) => setR({ ceiling: v }));
           button('Delete roof', () => { commit(doc.elements.filter((e) => e.id !== cur.id)); roofPick = null; renderOptions(); }, 'danger');
           button('Done', () => { roofPick = null; renderOptions(); requestRender(); });
           label(roofMixed === cur.id && form !== 'custom' && (roofTapPar || !mixedTap) ? 'Tap an edge to give it a parapet or not (dotted: parapet; solid: overhang)' : form === 'shed' ? 'Tap the edge it slopes down to' : form === 'gable' ? 'Tap an edge to make it a gable end (or not)' : form === 'custom' ? 'Tap an edge to set it on its own: eave, gable or parapet' : 'Tap an edge to set it on its own (the roof becomes Custom)');
         }
       } else {
         label('Tap the corners of a roof along the outside of its walls. A low-slope or flat roof can be any shape; a hip or gable roof has no inside corners (overlap roofs for L and T shapes). Tap a roof to change it.');
+      }
+      break;
+    }
+    case 'ceiling': {
+      const cur = doc.elements.find((e) => e.id === ceilPick && e.type === 'ceiling');
+      if (ceilPts.length) {
+        label(`${ceilPts.length} corner${ceilPts.length > 1 ? 's' : ''}: tap more, then Done (or tap the first corner)`);
+        const done = button('Done', () => makeCeiling(ceilPts.slice()), 'primary'); done.disabled = ceilPts.length < 3;
+        button('Undo corner', () => { ceilPts.pop(); renderOptions(); requestRender(); });
+        button('Cancel', () => { ceilPts = []; renderOptions(); requestRender(); });
+      } else if (cur) {
+        const setC = (patch) => { commit(doc.elements.map((e) => (e.id === cur.id ? { ...e, ...patch } : e))); renderOptions(); requestRender(); };
+        seg([['flat', 'Flat'], ['roof', 'Follows roof'], ['sloped', 'Sloped']], () => cur.kind || 'flat', (v) => { setC({ kind: v, ...(v === 'sloped' && cur.pitch == null ? { pitch: 4, low: cur.low || 0 } : {}) }); if (v === 'sloped') { ceilLowTap = true; renderOptions(); toast('Tap the edge where the sloped ceiling is lowest', 4000); } });
+        if (cur.kind !== 'roof') button(`${cur.kind === 'sloped' ? 'Low side height' : 'Height'} ${formatInches(cur.h || 96)}…`, () => { const a = prompt(cur.kind === 'sloped' ? 'Ceiling height at its low edge' : 'Ceiling height', formatInches(cur.h || 96)); const h = a == null ? null : parseLength(a); if (h > 0) { prefs.ceilH = h; savePrefs(); setC({ h }); } });
+        if (cur.kind === 'sloped') {
+          seg([1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => [String(n), `${n}:12`]), () => String(cur.pitch ?? 4), (v) => setC({ pitch: +v }));
+          seg([['tap', ceilLowTap ? 'Tap the low edge…' : 'Low edge: tap to change']], () => (ceilLowTap ? 'tap' : ''), () => { ceilLowTap = !ceilLowTap; renderOptions(); requestRender(); });
+        }
+        button('Delete', () => { commit(doc.elements.filter((e) => e.id !== cur.id)); ceilPick = null; renderOptions(); requestRender(); }, 'danger');
+        button('Done', () => { ceilPick = null; ceilLowTap = false; renderOptions(); requestRender(); });
+      } else {
+        seg([['room', 'Tap a room'], ['trace', 'Trace corners']], () => (prefs.ceilTrace ? 'trace' : 'room'), (v) => { prefs.ceilTrace = v === 'trace'; savePrefs(); renderOptions(); });
+        button(`Ceiling height ${formatInches(ceilFloorH())}…`, () => {
+          const f = curFloor(); if (!f || f.roof) return;
+          const a = prompt(`Ceiling height on ${f.name}: full-height walls rise to it`, formatInches(ceilFloorH())); const n = a == null ? null : parseLength(a);
+          if (n > 0) { prefs.lastCeiling = n; savePrefs(); doc.floors = doc.floors.map((x) => (x.id === f.id ? { ...x, height: n } : x)); scheduleSave(); renderOptions(); requestRender(); }
+        });
+        label(prefs.ceilTrace ? 'Tap the corners of a ceiling area. Tap one to change it.' : 'Tap inside a room to give it its own ceiling (flat, following the roof, or sloped). Tap one to change it.');
       }
       break;
     }
