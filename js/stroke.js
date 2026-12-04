@@ -740,6 +740,14 @@ function interpretStraight(raw, ctx, wavy = 0, strict = false) {
     const u = norm(sub(a.B, a.A)), v = norm(sub(b.B, b.A));
     if (Math.abs(u[0] * v[1] - u[1] * v[0]) < 1e-6 && u[0] * v[0] + u[1] * v[1] > 0) { a.B = b.B; a.piece = [...a.piece, ...b.piece]; segs.splice(i, 1); }
   }
+  // (straight mode: a small flick where the Pencil went down or lifted off, turning away
+  //  from the run beside it, is not part of the line: it's dropped)
+  if (strict) {
+    const runLen = (g) => (g.line ? dist(g.A, g.B) : 0);
+    const small = (g, nb) => g.line && nb.line && runLen(g) * ctx.scale < 30 && runLen(g) < 0.3 * runLen(nb);
+    if (segs.length >= 2 && small(segs[segs.length - 1], segs[segs.length - 2])) segs.pop();
+    if (segs.length >= 2 && small(segs[0], segs[1])) { segs.shift(); start[0] = segs[0].A[0]; start[1] = segs[0].A[1]; }
+  }
   // 3. Lay down the points, adding Sketch-mode waviness along straight runs.
   //    The clean skeleton is kept too, so the intended line is never lost.
   const out = [[start[0], start[1]]];
