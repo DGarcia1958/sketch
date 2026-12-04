@@ -4433,7 +4433,7 @@ function copyFromRef() {
   const add = [];
   for (const r of refsOf(doc.elements)) for (const l of elevView(r).lines) {
     if (!refCopy.picked.has(`${r.id}|${l.key}`)) continue;
-    add.push({ id: uid(), type: 'line', pts: l.pts.map((p) => [p[0], p[1]]), weight: l.weight, ...(l.w != null ? { w: l.w } : {}), ...(l.faint ? { faint: true } : {}), ...(l.dash ? { dash: 'dashed' } : {}) });
+    add.push({ id: uid(), type: 'line', pts: l.pts.map((p) => [p[0], p[1]]), weight: l.weight, ...(l.w != null ? { w: l.w } : {}), ...(l.faint ? { faint: true } : {}), ...(l.dash ? { dash: 'dashed' } : {}), ...(l.earth ? { earth: l.earth } : {}) }); // (a ground line keeps its earth below)
   }
   refCopy = null;
   if (add.length) { commit([...doc.elements, ...add]); selection.clear(); add.forEach((x) => selection.add(x.id)); toast(`${add.length} line${add.length > 1 ? 's' : ''} copied into your elevation`); }
