@@ -947,8 +947,10 @@ function buildSnapCtx(excludeIds = null, tool = prefs.tool) {
     if (c !== el.pts) { endDirs.set(c[0], endDirection(c, true)); endDirs.set(c[c.length - 1], endDirection(c, false)); }
   }
   // Lines snap to what you see of walls: their corners and faces (not centrelines).
+  // A wall drawn by a face snaps to walls' face corners too (inside and outside, ends, where they meet).
   let lineExtras = {};
-  if (tool === 'line' && !excludeIds) {
+  const faceDraw = tool === 'wall' && !centreDraw && !excludeIds;
+  if ((tool === 'line' || faceDraw) && !excludeIds) {
     const t = dimTargets();
     const faces = t.edges.filter((e) => !els.some((l) => l.type === 'line' && l.pts === e));
     // a line leaving a wall-end corner carries on in the wall's direction
@@ -960,7 +962,8 @@ function buildSnapCtx(excludeIds = null, tool = prefs.tool) {
         for (const q of t.corners) if (dist(q, E) <= w.thick / 2 + 0.05 && Math.abs((q[0] - E[0]) * d[0] + (q[1] - E[1]) * d[1]) < 0.05) endDirs.set(q, d);
       }
     }
-    lineExtras = { faceCorners: t.corners, faces };
+    if (faceDraw) endpoints.push(...t.corners);
+    else lineExtras = { faceCorners: t.corners, faces };
   }
   return {
     ...lineExtras,
@@ -5357,7 +5360,9 @@ const TOOL_POPS = {
     title: 'Wall',
     build(section) {
       section('Thickness').thicknessSeg(() => prefs.wallThick, (n) => { prefs.wallThick = n; savePrefs(); renderOptions(); });
-      section('The stroke you draw is').seg([['center', 'Centerline'], ['left', 'Face · wall on left'], ['right', 'Face · wall on right']],
+      // (as you travel along the stroke: its left face has the wall on its right, and the other way round;
+      //  the wall's just says which side its body is on)
+      section('The stroke you draw is the wall\'s (as you draw it)').seg([['right', 'Left face'], ['center', 'Centerline'], ['left', 'Right face']],
         () => prefs.wallJust, (v) => { prefs.wallJust = v; savePrefs(); renderOptions(); });
       // full height (cut by the plan), or a partial-height wall seen from above
       section('Height').seg([['full', 'Full height'], ['partial', 'Partial height']], () => (prefs.wallPartial ? 'partial' : 'full'), (v) => { prefs.wallPartial = v === 'partial'; savePrefs(); renderOptions(); });
@@ -5372,7 +5377,7 @@ const TOOL_POPS = {
       // how heavy every wall's outline is drawn (on screen and in exports)
       section('Outline (all walls)').seg([['light', 'Light'], ['normal', 'Normal'], ['bold', 'Bold']], () => prefs.wallWeight || 'normal', (v) => { prefs.wallWeight = v; savePrefs(); exportReady = null; renderOptions(); requestRender(); });
     },
-    summary: () => `${formatInches(prefs.wallThick)} · ${prefs.wallJust === 'left' ? 'Face, wall on left' : prefs.wallJust === 'right' ? 'Face, wall on right' : 'Centerline'}${prefs.wallPartial ? ` · partial ${formatInches(prefs.partialH || 42)}` : ''}`,
+    summary: () => `${formatInches(prefs.wallThick)} · ${prefs.wallJust === 'right' ? 'Left face' : prefs.wallJust === 'left' ? 'Right face' : 'Centerline'}${prefs.wallPartial ? ` · partial ${formatInches(prefs.partialH || 42)}` : ''}`,
   },
   rect: {
     title: 'Rectangle',
