@@ -52,7 +52,8 @@ export function snapPoint(p, ctx, { grid = true, allowPaths = true, exclude = nu
     if (!w.ends) continue;
     [w.center[0], w.center[w.center.length - 1]].forEach((E, k) => {
       const d = dist(p, E);
-      if (d <= w.thick / 2 + R * 0.75 && (!best || d < best.d)) best = { point: [E[0], E[1]], d, kind: 'endpoint', ref: w.ends[k] };
+      // (reaches a square corner's outer point, too)
+      if (d <= (w.thick / 2) * Math.SQRT2 + R * 0.75 && (!best || d < best.d)) best = { point: [E[0], E[1]], d, kind: 'endpoint', ref: w.ends[k] };
     });
   }
   if (best) return best;

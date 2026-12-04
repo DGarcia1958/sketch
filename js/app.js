@@ -1,5 +1,5 @@
 // Architectural sketch app — main controller.
-import { dist, isClosed, polylineLength, closestOnPolyline, offsetPolyline } from './geom.js';
+import { dist, isClosed, polylineLength, closestOnPolyline, offsetPolyline, add as vAdd, sub as vSub, mul as vMul, norm as vNorm } from './geom.js';
 import { interpretStroke, snapPoint, detectArrowhead, DEFAULT_FEEL } from './stroke.js';
 import {
   COLORS, RULER, LINE_WEIGHTS, TEXTURES, drawGrid, drawRulers, drawElements, hexToRgba, pathPolyline, drawDim,
@@ -898,13 +898,71 @@ function drawSnapInc() {
   const inc = doc.grid.snap || 0;
   return inc && inc * doc.view.scale <= 30 ? inc : 0;
 }
+// Where two walls' ends meet at a corner but their centrelines stop short of (or run past)
+// each other (e.g. drawn as two strokes), the true joint is where the centrelines cross.
+// Returns [{ w, atStart, X }] for each end that should be there.
+function cornerMeets(walls) {
+  const ends = [];
+  for (const w of walls) {
+    if (w.curve || !w.pts || w.pts.length < 2 || isClosed(w.pts)) continue;
+    const c = wallCenter(w), n = c.length;
+    ends.push({ w, atStart: true, E: c[0], d: vNorm(vSub(c[0], c[1])) });
+    ends.push({ w, atStart: false, E: c[n - 1], d: vNorm(vSub(c[n - 1], c[n - 2])) });
+  }
+  const out = [];
+  for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) {
+    const a = ends[i], b = ends[j];
+    if (a.w === b.w) continue;
+    const reach = Math.max(a.w.thick, b.w.thick) * 0.75;
+    if (dist(a.E, b.E) > reach) continue;
+    const den = a.d[0] * b.d[1] - a.d[1] * b.d[0];
+    if (Math.abs(den) < 0.3) continue; // in line or nearly: not a corner
+    const w0 = vSub(b.E, a.E), t = (w0[0] * b.d[1] - w0[1] * b.d[0]) / den;
+    const X = vAdd(a.E, vMul(a.d, t));
+    if (dist(X, a.E) < 0.01 && dist(X, b.E) < 0.01) continue; // already meet
+    if (dist(X, a.E) > a.w.thick || dist(X, b.E) > b.w.thick) continue;
+    out.push({ w: a.w, atStart: a.atStart, X }, { w: b.w, atStart: b.atStart, X });
+  }
+  return out;
+}
+// Centrelines with corner ends moved to where they truly meet (for snapping).
+function metCenters(walls) {
+  const m = new Map();
+  for (const { w, atStart, X } of cornerMeets(walls)) {
+    const c = m.get(w) || wallCenter(w).map((p) => [p[0], p[1]]);
+    c[atStart ? 0 : c.length - 1] = X; m.set(w, c);
+  }
+  return m;
+}
+// Move the stored ends of walls (by id) so their corners meet on the centrelines.
+function meetCornersIn(list, ids) {
+  const meets = cornerMeets(list.filter((x) => x.type === 'wall'));
+  const moved = new Map();
+  for (let i = 0; i + 1 < meets.length; i += 2) {
+    const pair = [meets[i], meets[i + 1]];
+    if (!pair.some((m) => ids.has(m.w.id))) continue; // only joints that involve a wall just drawn
+    for (const { w, atStart, X } of pair) {
+      const key = `${w.id}|${atStart}`;
+      if (moved.has(key)) continue; // (an end meets one corner only)
+      moved.set(key, true);
+      const c = wallCenter(w), E = atStart ? c[0] : c[c.length - 1], dv = vSub(X, E);
+      const pts = (moved.get(w.id) || w.pts).map((p) => [p[0], p[1]]);
+      const k = atStart ? 0 : pts.length - 1;
+      pts[k] = [pts[k][0] + dv[0], pts[k][1] + dv[1]];
+      moved.set(w.id, pts);
+    }
+  }
+  return moved.size ? list.map((x) => (moved.has(x.id) ? { ...x, pts: moved.get(x.id) } : x)) : list;
+}
 function buildSnapCtx(excludeIds = null, tool = prefs.tool) {
   const els = doc.elements.filter((e) => !excludeIds || !excludeIds.has(e.id));
   const endpoints = [];
   // Drawing a centred wall: other walls' ends and corners are taken at their centrelines, so the
   // new wall's centreline meets theirs (walls are kept by a face, but join through the middle).
   const centreDraw = tool === 'wall' && prefs.wallJust === 'center';
-  const ptsOf = (el) => (centreDraw && el.type === 'wall' && el.just !== 'center' ? wallCenter(el) : el.pts);
+  const met = tool === 'wall' ? metCenters(els.filter((e) => e.type === 'wall')) : new Map();
+  const centerOf = (w) => met.get(w) || wallCenter(w);
+  const ptsOf = (el) => (centreDraw && el.type === 'wall' && (el.just !== 'center' || met.has(el)) ? centerOf(el) : el.pts);
   for (const el0 of els) {
     if (el0.type !== 'line' && el0.type !== 'wall') continue;
     if (tool === 'line' && el0.type === 'wall' && !excludeIds) continue;
@@ -972,7 +1030,7 @@ function buildSnapCtx(excludeIds = null, tool = prefs.tool) {
     snapInc: drawSnapInc(),
     grids: gridList(),
     walls: els.filter((e) => e.type === 'wall').map((w) => ({
-      center: wallCenter(w), thick: w.thick,
+      center: centerOf(w), thick: w.thick,
       ends: isClosed(w.pts) ? null : [w.pts[0], w.pts[w.pts.length - 1]],
     })),
     lines: [...els.filter((e) => e.type === 'line').map((l) => l.pts), ...els.filter((e) => e.type === 'elev' && !(e.ref && prefs.showRefs === false)).flatMap((e) => elevView(e).lines.map((l) => l.pts))],
@@ -1758,6 +1816,11 @@ function finishStroke(raw) {
     list = mm
       ? list.map((x) => (x.id === fin.id ? fin : mm.shift && x.type === 'opening' && x.wallId === fin.id ? { ...x, s0: x.s0 + mm.shift, s1: x.s1 + mm.shift } : x))
       : [...list, fin];
+  }
+  // a new wall that makes a corner with another's end: both ends meet on the centrelines
+  if (el.type === 'wall') {
+    const ids = new Set(list.filter((x) => !others.includes(x)).map((x) => x.id));
+    list = meetCornersIn(list, ids);
   }
   commit(list);
   if (boxAt && !result.closed && !result.curve) openLenBox(boxAt.id, boxAt.atEnd);
