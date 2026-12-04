@@ -810,6 +810,8 @@ let toastTimer = null;
 function toast(msg, ms = 2600) {
   const t = $('#toast');
   t.textContent = msg; t.hidden = false;
+  // (an instruction — Tap…, Draw…, Drag… — shows in the accent yellow, as in the bar)
+  t.classList.toggle('do', /^(now\s+)?(tap|draw|drag|pick|choose|trace|hold|press|put|move|type|enter|select)\b/i.test(msg));
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }

@@ -258,3 +258,6 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 #len-box[hidden] { display: none; }
 #len-box input { width: 92px; font: 600 16px -apple-system, Helvetica, sans-serif; padding: 5px 8px; border-radius: 6px; border: 1px solid #3a5a8a; background: #0b1a33; color: #fff; }
 #len-box .btn { padding: 5px 12px; }
+
+/* an instruction in the toast stands out in the accent yellow */
+#toast.do { color: var(--accent); border: 1px solid var(--accent); font-weight: 600; }
