@@ -128,14 +128,14 @@ function attemptRoom(elements, seed, tol, win = null) {
   // side meet there, under the door.
   const path = (run) => { g.beginPath(); g.moveTo(run[0][0], run[0][1]); for (const p of run) g.lineTo(p[0], p[1]); };
   for (const op of elements) {
-    if (op.type !== 'opening' || (op.kind !== 'gap' && op.kind !== 'door')) continue;
+    if (op.type !== 'opening' || (op.kind !== 'gap' && op.kind !== 'door' && op.kind !== 'cased')) continue;
     const w = walls.find((x) => x.id === op.wallId);
     if (!w) continue;
     const c = wallCenter(w), cum = cumLengths(c);
     const run = subPolyline(c, cum, op.s0, op.s1);
     g.strokeStyle = '#fff'; g.lineCap = 'butt'; g.lineWidth = w.thick + res + tol + 2;
     path(run); g.stroke();
-    if (op.kind === 'door') {
+    if (op.kind === 'door' || op.kind === 'cased') {
       g.strokeStyle = '#000'; g.lineCap = 'square'; g.lineWidth = Math.max(1.5 * res, 1) + tol;
       path(run); g.stroke();
     }

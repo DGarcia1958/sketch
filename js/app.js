@@ -889,9 +889,14 @@ function drawSnapInc() {
 function buildSnapCtx(excludeIds = null, tool = prefs.tool) {
   const els = doc.elements.filter((e) => !excludeIds || !excludeIds.has(e.id));
   const endpoints = [];
-  for (const el of els) {
-    if (el.type !== 'line' && el.type !== 'wall') continue;
-    if (tool === 'line' && el.type === 'wall' && !excludeIds) continue;
+  // Drawing a centred wall: other walls' ends and corners are taken at their centrelines, so the
+  // new wall's centreline meets theirs (walls are kept by a face, but join through the middle).
+  const centreDraw = tool === 'wall' && prefs.wallJust === 'center';
+  const ptsOf = (el) => (centreDraw && el.type === 'wall' && el.just !== 'center' ? wallCenter(el) : el.pts);
+  for (const el0 of els) {
+    if (el0.type !== 'line' && el0.type !== 'wall') continue;
+    if (tool === 'line' && el0.type === 'wall' && !excludeIds) continue;
+    const el = { ...el0, pts: ptsOf(el0) };
     if (el.sketch || isClosed(el.pts)) {
       if (!isClosed(el.pts)) endpoints.push(el.pts[0], el.pts[el.pts.length - 1]);
       else if (!el.sketch) endpoints.push(...el.pts);
@@ -926,6 +931,8 @@ function buildSnapCtx(excludeIds = null, tool = prefs.tool) {
     if ((el.type !== 'line' && el.type !== 'wall') || isClosed(el.pts) || el.pts.length < 2) continue;
     endDirs.set(el.pts[0], endDirection(el.pts, true));
     endDirs.set(el.pts[el.pts.length - 1], endDirection(el.pts, false));
+    const c = ptsOf(el);
+    if (c !== el.pts) { endDirs.set(c[0], endDirection(c, true)); endDirs.set(c[c.length - 1], endDirection(c, false)); }
   }
   // Lines snap to what you see of walls: their corners and faces (not centrelines).
   let lineExtras = {};
@@ -1720,36 +1727,24 @@ function finishStroke(raw) {
   // A straight stroke that turns is cut at each turn, so a stray tail (or any leg) can be
   // picked and deleted on its own: lines into one piece per run; a wall loses only a
   // short tail at either end (its legs stay one wall, so its corners stay clean).
+  // Each new (or merged) centred wall is then kept by its outer face (faceWall).
   const pieces = splitAtTurns(el, result);
-  if (pieces.length > 1) {
-    let list = others;
-    for (const pc of pieces) {
-      const mm = pc === pieces[0] || pc === pieces[pieces.length - 1] ? mergeContinuation(pc, list) : null;
-      list = mm ? list.map((x) => (x.id === mm.merged.id ? mm.merged : mm.shift && x.type === 'opening' && x.wallId === mm.merged.id ? { ...x, s0: x.s0 + mm.shift, s1: x.s1 + mm.shift } : x)) : [...list, pc];
-    }
-    commit(list);
-    const last = list.find((x) => x.pts && !x.curve && (dist(x.pts[0], endP) < 0.01 || dist(x.pts[x.pts.length - 1], endP) < 0.01) && (x.type === el.type));
-    if (last && !result.closed) openLenBox(last.id, dist(last.pts[last.pts.length - 1], endP) < 0.01);
-    return;
+  let list = others, boxAt = null;
+  for (const pc of pieces) {
+    const ends = pieces.length === 1 || pc === pieces[0] || pc === pieces[pieces.length - 1];
+    const mm = ends ? mergeContinuation(pc, list) : null;
+    const made = mm ? mm.merged : pc;
+    // which end of it is where the stroke finished (checked before a wall moves to its face)
+    const n = made.pts.length;
+    const atEnd = dist(made.pts[n - 1], endP) < 0.01 ? true : dist(made.pts[0], endP) < 0.01 ? false : null;
+    const fin = faceWall(made);
+    if (atEnd != null && !fin.curve) boxAt = { id: fin.id, atEnd };
+    list = mm
+      ? list.map((x) => (x.id === fin.id ? fin : mm.shift && x.type === 'opening' && x.wallId === fin.id ? { ...x, s0: x.s0 + mm.shift, s1: x.s1 + mm.shift } : x))
+      : [...list, fin];
   }
-  const m = mergeContinuation(el, others);
-  const boxOn = (x) => {
-    if (result.closed || result.curve || !x || !x.pts) return;
-    const n = x.pts.length;
-    if (dist(x.pts[n - 1], endP) < 0.01) openLenBox(x.id, true);
-    else if (dist(x.pts[0], endP) < 0.01) openLenBox(x.id, false);
-  };
-  if (m) {
-    commit(others.map((x) => {
-      if (x.id === m.merged.id) return m.merged;
-      if (m.shift && x.type === 'opening' && x.wallId === m.merged.id) return { ...x, s0: x.s0 + m.shift, s1: x.s1 + m.shift };
-      return x;
-    }));
-    boxOn(m.merged);
-    return;
-  }
-  commit([...others, el]);
-  boxOn(el);
+  commit(list);
+  if (boxAt && !result.closed && !result.curve) openLenBox(boxAt.id, boxAt.atEnd);
 }
 
 function splitAtTurns(el, result) {
@@ -2244,7 +2239,20 @@ function finishRect(a, b) {
   const el = wall
     ? { id: uid(), type: 'wall', pts, thick: prefs.wallThick, just: 'center', sketch: false }
     : { id: uid(), type: 'line', pts, weight: prefs.weight, sketch: false, ...(prefs.dash !== 'solid' ? { dash: prefs.dash } : {}) };
-  commit([...doc.elements, el]);
+  commit([...doc.elements, wall ? faceWall(el) : el]);
+}
+
+// A wall drawn by its centreline is kept by its outer face (the longer one: outside its turns,
+// round the outside of a room; the left one for a straight run). Its nodes are then on the
+// wall's faces, never inside it; the centreline (for joins, elevations) is worked out from that.
+function faceWall(w) {
+  if (!w || w.type !== 'wall' || w.just !== 'center' || !w.pts || w.pts.length < 2) return w;
+  const h = w.thick / 2, closed = isClosed(w.pts), pts = w.pts.map((p) => [p[0], p[1]]);
+  const L = offsetPolyline(pts, h, closed), R = offsetPolyline(pts, -h, closed);
+  const useL = polylineLength(L) >= polylineLength(R) - 0.01;
+  const out = { ...w, pts: useL ? L : R, just: useL ? 'right' : 'left' };
+  delete out.skel;
+  return out;
 }
 
 // ---------- trim tool ----------
@@ -2840,51 +2848,99 @@ function parseLength(str) {
 }
 
 function hideChooser() { $('#chooser').hidden = true; }
+// Choosing what goes in a new opening, then its sizes (each kind remembers the last ones used):
+//   door (single, double, bifold): width, head height; window: width, head height, window height;
+//   opening: width, head height (blank or "none": the wall is cut full height).
+const OPEN_DEFAULTS = { door: { head: 80 }, window: { head: 84, h: 48 }, opening: { head: 84 } };
+function openDefaults(kind) { return { ...OPEN_DEFAULTS[kind], ...((prefs.openDefaults || {})[kind] || {}) }; }
+function saveOpenDefaults(kind, v) { prefs.openDefaults = { ...(prefs.openDefaults || {}), [kind]: v }; savePrefs(); }
+// A new width for the opening: a jamb that sits flush on a wall face stays put; otherwise it
+// grows or shrinks about its middle. A moved jamb ending up within 3" of a face goes flush to it.
+function resizeOpening(op, w, n) {
+  const c = wallCenter(w), cum = cumLengths(c), L = cum[cum.length - 1];
+  const flush = (s) => { const q = snapCutS(w, c, cum, s); return q != null && Math.abs(q - s) < 0.01; };
+  let s0, s1;
+  if (flush(op.s0) && !flush(op.s1)) { s0 = op.s0; s1 = s0 + n; }
+  else if (flush(op.s1) && !flush(op.s0)) { s1 = op.s1; s0 = s1 - n; }
+  else { const m = (op.s0 + op.s1) / 2; s0 = m - n / 2; s1 = m + n / 2; }
+  if (s0 < 0) { s1 -= s0; s0 = 0; }
+  if (s1 > L) { s0 -= s1 - L; s1 = L; }
+  s0 = Math.max(0, s0);
+  // (a jamb 0-3" from a face lands on it: an opening is flush with a wall it meets, or 3" or more off it)
+  const q0 = snapCutS(w, c, cum, s0), q1 = snapCutS(w, c, cum, s1);
+  if (q0 != null && !flush(op.s0)) { const d = q0 - s0; s0 += d; if (!flush(op.s1)) s1 += d; }
+  else if (q1 != null && !flush(op.s1)) { const d = q1 - s1; s1 += d; if (!flush(op.s0)) s0 += d; }
+  op.s0 = Math.max(0, s0); op.s1 = Math.min(L, s1);
+}
 function showChooser(op) {
   const w = byIdMap().get(op.wallId);
   const g = openingGeom(op, w);
   const mid = toScreen([(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2]);
   const box = $('#chooser');
-  box.innerHTML = '';
-  const title = document.createElement('div'); title.className = 'title';
-  const setTitle = () => { title.textContent = `Opening width ${formatInches(op.s1 - op.s0)}`; };
-  setTitle();
-  const row = document.createElement('div'); row.className = 'row';
-  const make = (kind, text, primary) => {
-    const b = document.createElement('button'); b.className = 'btn' + (primary ? ' primary' : ''); b.textContent = text;
-    b.addEventListener('click', () => {
+  const place = () => {
+    box.style.left = `${Math.min(W - 150, Math.max(150, mid[0]))}px`;
+    box.style.top = `${Math.max(170, mid[1] - 20)}px`;
+    box.hidden = false;
+  };
+  const btn = (text, fn, primary) => { const b = document.createElement('button'); b.className = 'btn' + (primary ? ' primary' : ''); b.textContent = text; b.addEventListener('click', fn); return b; };
+  // 1. what it is
+  const pickKind = () => {
+    box.innerHTML = '';
+    const title = document.createElement('div'); title.className = 'title';
+    title.textContent = `Opening ${formatInches(op.s1 - op.s0)} wide: what goes in it?`;
+    const row = document.createElement('div'); row.className = 'row';
+    row.append(btn('Door', () => sizes('door'), true), btn('Double door', () => sizes('pair')), btn('Bifold', () => sizes('bifold')), btn('Window', () => sizes('window')), btn('Opening', () => sizes('gap')));
+    const row2 = document.createElement('div'); row2.className = 'row';
+    row2.append(btn('Cancel', hideChooser));
+    box.append(title, row, row2);
+    place();
+  };
+  // 2. its sizes
+  const sizes = (kind) => {
+    const k = kind === 'window' ? 'window' : kind === 'gap' ? 'opening' : 'door';
+    const d = openDefaults(k);
+    box.innerHTML = '';
+    const title = document.createElement('div'); title.className = 'title';
+    title.textContent = { door: 'Door', pair: 'Double door', bifold: 'Bifold', window: 'Window', gap: 'Opening' }[kind];
+    const form = document.createElement('div'); form.className = 'open-form';
+    const field = (label, val, hint) => {
+      const l = document.createElement('label'); l.textContent = label;
+      const i = document.createElement('input'); i.type = 'text'; i.value = val; i.autocomplete = 'off'; i.setAttribute('autocorrect', 'off'); i.spellcheck = false;
+      if (hint) i.placeholder = hint;
+      i.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); ok(); } else if (e.key === 'Escape') hideChooser(); });
+      l.append(i); form.append(l); return i;
+    };
+    const fW = field('Width', formatInches(op.s1 - op.s0));
+    const fH = field('Head height', k === 'opening' && d.head == null ? '' : formatInches(d.head), k === 'opening' ? 'none' : '');
+    const fWH = k === 'window' ? field('Window height', formatInches(d.h)) : null;
+    const ok = () => {
+      const wd = parseLength(fW.value);
+      if (!wd || wd <= 0) { toast('Type a width, like 3\' or 2\'8"'); return; }
+      const none = k === 'opening' && /^\s*(none|no|-)?\s*$/i.test(fH.value);
+      const hd = none ? null : parseLength(fH.value);
+      if (!none && (!hd || hd <= 0)) { toast('Type a head height, like 6\'8"'); return; }
+      const wh = fWH ? parseLength(fWH.value) : null;
+      if (fWH && (!wh || wh <= 0 || wh >= hd)) { toast('The window height must be less than its head height'); return; }
+      if (Math.abs(wd - (op.s1 - op.s0)) > 0.01) resizeOpening(op, w, wd);
+      saveOpenDefaults(k, k === 'window' ? { head: hd, h: wh } : { head: hd });
       hideChooser();
-      if (kind === 'door' || kind === 'pair' || kind === 'bifold') { askHanding({ wallId: op.wallId, s0: op.s0, s1: op.s1, ...(kind !== 'door' ? { dtype: kind } : {}) }); return; }
-      if (kind === 'gap') {
+      if (kind === 'door' || kind === 'pair' || kind === 'bifold') { askHanding({ wallId: op.wallId, s0: op.s0, s1: op.s1, head: hd, ...(kind !== 'door' ? { dtype: kind } : {}) }); return; }
+      if (kind === 'gap' && none) {
         const next = cutOpening(doc.elements, op);
         if (next) commit(next); else toast('Couldn\'t open the wall there');
         return;
       }
-      const el = { id: uid(), type: 'opening', wallId: op.wallId, s0: op.s0, s1: op.s1, kind, flipH: false, flipS: false };
+      const el = kind === 'window'
+        ? { id: uid(), type: 'opening', wallId: op.wallId, s0: op.s0, s1: op.s1, kind: 'window', head: hd, sill: hd - wh, flipH: false, flipS: false }
+        : { id: uid(), type: 'opening', wallId: op.wallId, s0: op.s0, s1: op.s1, kind: 'cased', head: hd, flipH: false, flipS: false };
       commit([...doc.elements, el]);
-    });
-    row.append(b);
+    };
+    const row = document.createElement('div'); row.className = 'row';
+    row.append(btn('OK', ok, true), btn('Back', pickKind), btn('Cancel', hideChooser));
+    box.append(title, form, row);
+    place();
   };
-  make('door', 'Door', true); make('pair', 'Double door'); make('bifold', 'Bifold');
-  make('window', 'Window'); make('gap', 'Opening');
-  const row2 = document.createElement('div'); row2.className = 'row';
-  const widthBtn = document.createElement('button'); widthBtn.className = 'btn'; widthBtn.textContent = 'Set width…';
-  widthBtn.addEventListener('click', () => {
-    const ans = prompt('Opening width (e.g. 3\', 2\'8", 36)', formatInches(op.s1 - op.s0));
-    const n = ans == null ? null : parseLength(ans);
-    if (!n || n <= 0) return;
-    const c = (op.s0 + op.s1) / 2;
-    const L = cumLengths(wallCenter(w)).at(-1);
-    op.s0 = Math.max(0, c - n / 2); op.s1 = Math.min(L, op.s0 + n);
-    setTitle();
-  });
-  const cancel = document.createElement('button'); cancel.className = 'btn'; cancel.textContent = 'Cancel';
-  cancel.addEventListener('click', hideChooser);
-  row2.append(widthBtn, cancel);
-  box.append(title, row, row2);
-  box.style.left = `${Math.min(W - 150, Math.max(150, mid[0]))}px`;
-  box.style.top = `${Math.max(170, mid[1] - 20)}px`;
-  box.hidden = false;
+  pickKind();
 }
 $('#chooser').addEventListener('pointerdown', (e) => e.stopPropagation());
 
@@ -2914,7 +2970,7 @@ function applyHanding(p) {
     commit(doc.elements.map((e) => (e.id === op.id ? { ...e, kind: 'door', flipH, flipS } : e)));
     renderOptions();
   } else {
-    commit([...doc.elements, { id: uid(), type: 'opening', wallId: op.wallId, s0: op.s0, s1: op.s1, kind: 'door', flipH, flipS, ...(op.dtype ? { dtype: op.dtype } : {}) }]);
+    commit([...doc.elements, { id: uid(), type: 'opening', wallId: op.wallId, s0: op.s0, s1: op.s1, kind: 'door', flipH, flipS, ...(op.dtype ? { dtype: op.dtype } : {}), ...(op.head ? { head: op.head } : {}) }]);
   }
 }
 
@@ -6476,8 +6532,8 @@ function renderOptionsBar() {
       }
       if (sel.length === 1 && sel[0].type === 'opening') {
         const op = sel[0];
-        seg([['door', 'Door'], ['window', 'Window'], ['gap', 'Opening']], () => op.kind, (v) => {
-          if (v !== 'gap') { updateSelected((e) => ({ ...e, kind: v })); return; }
+        seg([['door', 'Door'], ['window', 'Window'], ['cased', 'Opening'], ['gap', 'Open to ceiling']], () => op.kind, (v) => {
+          if (v !== 'gap') { updateSelected((e) => ({ ...e, kind: v, ...(v === 'window' && e.sill == null ? { sill: (e.head ?? 84) - 48 } : {}) })); renderOptions(); return; }
           const next = cutOpening(doc.elements, op);
           if (!next) return;
           selection.clear(); commit(next); renderOptions();
@@ -6488,6 +6544,16 @@ function renderOptionsBar() {
           button('Set handing…', () => askHanding({ id: op.id, wallId: op.wallId, s0: op.s0, s1: op.s1, dtype: op.dtype }), 'primary');
           if (!both) button('Flip hinge', () => updateSelected((e) => ({ ...e, flipH: !e.flipH })));
           button('Flip swing', () => updateSelected((e) => ({ ...e, flipS: !e.flipS })));
+        }
+        // heights: a door or opening's head; a window's head and its height (the sill is the difference)
+        {
+          const askN = (q, cur, fn) => { const a = prompt(q, formatInches(cur)); const n = a == null ? null : parseLength(a); if (n && n > 0) fn(n); };
+          const hd = op.head ?? (op.kind === 'window' ? 84 : op.kind === 'cased' ? 84 : 80);
+          button(`Head ${formatInches(hd)}…`, () => askN('Head height above the floor', hd, (n) => updateSelected((e) => (e.kind === 'window' && n <= (e.sill ?? 36) + 6 ? e : { ...e, head: n }))));
+          if (op.kind === 'window') {
+            const wh = hd - (op.sill ?? 36);
+            button(`Window height ${formatInches(wh)}…`, () => askN('Window height', wh, (n) => { if (n < hd) updateSelected((e) => ({ ...e, sill: (e.head ?? 84) - n })); }));
+          }
         }
         if (op.kind === 'window') {
           // mullions: asks how many, and spaces them equally (equal panes); drag a handle to move one
@@ -6507,7 +6573,9 @@ function renderOptionsBar() {
           const ans = prompt('Opening width', formatInches(op.s1 - op.s0));
           const n = ans == null ? null : parseLength(ans);
           if (!n || n <= 0) return;
-          updateSelected((e) => { const c = (e.s0 + e.s1) / 2; return { ...e, s0: Math.max(0, c - n / 2), s1: Math.max(0, c - n / 2) + n }; });
+          const w = byIdMap().get(op.wallId);
+          if (!w) return;
+          updateSelected((e) => { const o = { s0: Math.min(e.s0, e.s1), s1: Math.max(e.s0, e.s1) }; resizeOpening(o, w, n); return { ...e, s0: o.s0, s1: o.s1 }; });
         });
         label('Drag it to slide along the wall');
       }

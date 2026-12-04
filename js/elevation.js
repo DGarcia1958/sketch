@@ -554,7 +554,8 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     return spans.map((s) => ({ x0: Math.max(s.x0, xa), x1: Math.min(s.x1, xb) })).filter((s) => s.x1 - s.x0 > 1);
   };
   for (const op of elements) {
-    if (op.type !== 'opening' || (op.kind !== 'door' && op.kind !== 'window')) continue;
+    if (op.type !== 'opening' || (op.kind !== 'door' && op.kind !== 'window' && op.kind !== 'cased')) continue;
+    const doorish = op.kind === 'door' || op.kind === 'cased'; // (an opening with a head: framed like a door, no leaf)
     const w = walls.find((x) => x.id === op.wallId);
     if (!w) continue;
     const g = openingGeom(op, w);
@@ -563,16 +564,16 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     const A = [g.a[0] + g.n[0] * off, g.a[1] + g.n[1] * off], B = [g.b[0] + g.n[0] * off, g.b[1] + g.n[1] * off];
     const xA = dot(A, r), xB = dot(B, r), xa = Math.min(xA, xB), xb = Math.max(xA, xB);
     const fb = complex ? baseAt(w, [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]) : 0; // its floor level
-    const spans = visibleSpans(w, side, xa, xb, fb + (op.kind === 'door' ? (op.head ?? DOOR_HEAD) / 2 : ((op.sill ?? WIN_SILL) + (op.head ?? WIN_HEAD)) / 2));
+    const spans = visibleSpans(w, side, xa, xb, fb + (doorish ? (op.head ?? DOOR_HEAD) / 2 : ((op.sill ?? WIN_SILL) + (op.head ?? WIN_HEAD)) / 2));
     if (!spans.length) continue;
     const whole = spans.reduce((t, s) => t + s.x1 - s.x0, 0) > (xb - xa) * 0.9; // (nearly) all of it shows
     const parts = whole ? [{ x0: xa, x1: xb }] : spans;
-    holes.push({ x0: xa - look.casing, x1: xb + look.casing, h0: fb + (op.kind === 'door' ? 0 : (op.sill ?? WIN_SILL) - (look.sill ? 2 : look.casing)), h1: fb + (op.kind === 'door' ? op.head ?? DOOR_HEAD : op.head ?? WIN_HEAD) + look.casing });
+    holes.push({ x0: xa - look.casing, x1: xb + look.casing, h0: fb + (doorish ? 0 : (op.sill ?? WIN_SILL) - (look.sill ? 2 : look.casing)), h1: fb + (doorish ? op.head ?? DOOR_HEAD : op.head ?? WIN_HEAD) + look.casing });
     if (look.casing > 0) {
       // trim: a band round the sides and head (and under a window, unless it has a sill)
-      const c = look.casing, h0 = fb + (op.kind === 'door' ? 0 : op.sill ?? WIN_SILL), h1 = fb + (op.kind === 'door' ? op.head ?? DOOR_HEAD : op.head ?? WIN_HEAD);
-      const bottom = op.kind === 'door' ? fb : look.sill ? h0 : h0 - c;
-      line([[xa - c, bottom], [xa - c, h1 + c], [xb + c, h1 + c], [xb + c, bottom], ...(op.kind === 'door' ? [] : [[xa - c, bottom]])], 'fine', `T:${op.id}`, { cls: 'frame' });
+      const c = look.casing, h0 = fb + (doorish ? 0 : op.sill ?? WIN_SILL), h1 = fb + (doorish ? op.head ?? DOOR_HEAD : op.head ?? WIN_HEAD);
+      const bottom = doorish ? fb : look.sill ? h0 : h0 - c;
+      line([[xa - c, bottom], [xa - c, h1 + c], [xb + c, h1 + c], [xb + c, bottom], ...(doorish ? [] : [[xa - c, bottom]])], 'fine', `T:${op.id}`, { cls: 'frame' });
     }
     if (op.kind === 'window' && look.sill) {
       const h0 = fb + (op.sill ?? WIN_SILL), ext = look.casing + 1.5;
@@ -581,6 +582,11 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     const kx = (xB - xA) / (g.width || 1); // x per inch along the opening (negative: it runs leftward here)
     const X = (t) => xA + t * kx;
     const put = (shape, base, prefix) => shape.forEach((l) => line(l.pts.map(([t, h]) => [X(t), base + h]), l.weight, `${prefix}:${l.key}`, { cls: l.key === 'f' ? 'frame' : 'glass', ...(l.dash ? { dash: true } : {}), ...(l.faint ? { faint: true } : {}) }));
+    if (op.kind === 'cased') {
+      const head = op.head ?? DOOR_HEAD;
+      for (const { x0, x1 } of parts) line([[x0, fb], [x0, fb + head], [x1, fb + head], [x1, fb]], 'medium', `O:${op.id}:${rk(x0)}`, { cls: 'frame' });
+      continue;
+    }
     if (op.kind === 'door') {
       const head = op.head ?? DOOR_HEAD;
       if (!whole) { for (const { x0, x1 } of parts) line([[x0, fb], [x0, fb + head], [x1, fb + head], [x1, fb]], 'medium', `D:${op.id}:${rk(x0)}`, { cls: 'frame' }); continue; }

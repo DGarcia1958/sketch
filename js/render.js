@@ -986,6 +986,14 @@ function drawOpenings(ctx, elements, byId, s, inkFor, wallLw = 2.4 / s) {
         for (const poly of mullionPolys(op, w, mLw / 2)) { pathPolyline(ctx, poly, true); ctx.stroke(); }
       }
       ctx.restore();
+    } else if (op.kind === 'cased') {
+      // an opening with a head over it: the head, dashed, along both faces
+      ctx.save();
+      ctx.lineWidth = 1 / s; ctx.setLineDash([4 / s, 3 / s]);
+      ctx.beginPath();
+      for (const k of [1, -1]) { ctx.moveTo(...add(g.a, mul(g.n, k * h))); ctx.lineTo(...add(g.b, mul(g.n, k * h))); }
+      ctx.stroke();
+      ctx.restore();
     } else if (op.kind === 'door') {
       const sg = op.flipS ? -1 : 1;
       if (op.dtype === 'bifold') {
