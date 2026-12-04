@@ -1292,6 +1292,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (lenEdit) closeLenBox();
   if (matchPick) { const wp = toWorld(sx, sy); setTimeout(() => doMatch(wp), 0); return; }
   if (breakPick) { const wp = toWorld(sx, sy); setTimeout(() => breakAt(wp), 0); return; }
+  if (alignPick) { const wp = toWorld(sx, sy); setTimeout(() => alignAt(wp), 0); return; }
   if (elevPick) { const wp = toWorld(sx, sy); setTimeout(() => elevationsFrom(wp), 0); return; }
   if (groundPick) { const wp = toWorld(sx, sy); setTimeout(() => placeSpot(wp), 0); return; }
   if (flPick) { const wp = toWorld(sx, sy); setTimeout(() => placeFloorMark(wp), 0); return; }
@@ -4089,6 +4090,53 @@ function breakAt(wp) {
   toast('Line broken where they cross');
 }
 
+// Align: two walls side by side. Tap a face of one: it stays put, and the other slides straight
+// across (square to the face) until its face on that same side lines up with the one tapped.
+let alignPick = null; // { ids: [a, b] }
+function alignAt(wp) {
+  const ap = alignPick; alignPick = null;
+  if (!ap) return;
+  const byId = byIdMap();
+  const [A, B] = ap.ids.map((id) => byId.get(id));
+  if (!A || !B) return;
+  // the face nearest the tap, of either wall
+  let best = null;
+  for (const w of [A, B]) {
+    const c = wallCenter(w), h = w.thick / 2;
+    for (const side of [1, -1]) {
+      const f = offsetPolyline(c, side * h, isClosed(c));
+      const hit = closestOnPolyline(wp, f);
+      if (!best || hit.d < best.d) best = { w, f, hit, side, d: hit.d };
+    }
+  }
+  if (!best || best.d > 24 / doc.view.scale) { toast('Not on a face of either wall: nothing moved'); renderOptions(); requestRender(); return; }
+  const T = best.w, M = T === A ? B : A;
+  const f = best.f, i = Math.min(best.hit.seg, f.length - 2);
+  const m = vNorm(vSub(f[i + 1], f[i]));
+  // outward, from the tapped wall's middle toward that face
+  const tc = wallCenter(T), ci = closestOnPolyline(best.hit.point, tc).point;
+  let o = vNorm(vSub(best.hit.point, ci));
+  if (!isFinite(o[0])) o = [-m[1], m[0]];
+  // the stretch of the moving wall that runs alongside: the segment most nearly parallel and nearest
+  const mc = wallCenter(M);
+  let seg = -1, segD = Infinity;
+  for (let k = 0; k + 1 < mc.length; k++) {
+    const d = vNorm(vSub(mc[k + 1], mc[k]));
+    if (Math.abs(d[0] * m[1] - d[1] * m[0]) > 0.035) continue; // (within about 2°)
+    const mid = vMul(vAdd(mc[k], mc[k + 1]), 0.5), dd = dist(mid, best.hit.point);
+    if (dd < segD) { segD = dd; seg = k; }
+  }
+  if (seg < 0) { toast('The walls aren’t parallel: nothing moved'); renderOptions(); requestRender(); return; }
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+  const delta = dot(best.hit.point, o) - (dot(mc[seg], o) + M.thick / 2);
+  if (Math.abs(delta) < 0.01) { toast('Already lined up'); renderOptions(); requestRender(); return; }
+  const v = vMul(o, delta), mv = (p) => [p[0] + v[0], p[1] + v[1]];
+  const moved = { ...M, pts: M.pts.map(mv), ...(M.skel ? { skel: M.skel.map(mv) } : {}) };
+  commit(doc.elements.map((x) => (x.id === M.id ? moved : x)));
+  renderOptions(); requestRender();
+  toast(`Wall slid ${formatInches(Math.abs(delta))} to line up`);
+}
+
 // A line cut in two where it passes X (both pieces keep its weight and style).
 function splitLineAt(e, X) {
   const c = e.pts.map((p) => [p[0], p[1]]), cum = cumLengths(c), L = cum[cum.length - 1];
@@ -5472,7 +5520,7 @@ function nudgeSelection(dx, dy) {
 // ---------- toolbar ----------
 function setTool(t) {
   if (lenEdit) closeLenBox();
-  breakPick = null;
+  breakPick = null; alignPick = null;
   prefs.tool = t; savePrefs();
   texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
   if (t !== 'export') { viewPick = null; curViewId = null; }
@@ -6074,6 +6122,7 @@ function renderFloatBar() {
     add('Intersect', () => { selectMore = false; intersectSelection(false); });
     add('Corner: square', () => { selectMore = false; intersectSelection(true); });
     if (lw[0].type === lw[1].type) add('Corner: radius…', () => { selectMore = false; radiusSelection(); });
+    if (lw.every((e) => e.type === 'wall')) add('Align…', () => { selectMore = false; alignPick = { ids: [lw[0].id, lw[1].id] }; toast('Tap the face to line up with: the other wall slides over to it', 4000); });
     if (lw[0].type === 'line' && lw[1].type === 'line') {
       const X = linesCross(lw[0], lw[1]);
       if (X) add('Break line', () => { selectMore = false; breakPick = { ids: [lw[0].id, lw[1].id], X }; toast('Tap the line to break where they cross', 4000); });
