@@ -1184,6 +1184,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 && e.pointerType === 'mouse') return;
   if (lenEdit) closeLenBox();
   if (matchPick) { const wp = toWorld(sx, sy); setTimeout(() => doMatch(wp), 0); return; }
+  if (breakPick) { const wp = toWorld(sx, sy); setTimeout(() => breakAt(wp), 0); return; }
   if (elevPick) { const wp = toWorld(sx, sy); setTimeout(() => elevationsFrom(wp), 0); return; }
   if (groundPick) { const wp = toWorld(sx, sy); setTimeout(() => placeSpot(wp), 0); return; }
   if (flPick) { const wp = toWorld(sx, sy); setTimeout(() => placeFloorMark(wp), 0); return; }
@@ -3824,6 +3825,39 @@ function intersectSelection(corner) {
   toast(tee ? 'Joined at a T' : 'Joined at a corner');
 }
 
+// Break line: two lines that cross (or one ending on the other); the one tapped is cut there.
+let breakPick = null; // { ids: [a, b], X }
+function linesCross(A, B) {
+  for (let i = 1; i < A.pts.length; i++) for (let j = 1; j < B.pts.length; j++) {
+    const p1 = A.pts[i - 1], p2 = A.pts[i], q1 = B.pts[j - 1], q2 = B.pts[j];
+    const r = [p2[0] - p1[0], p2[1] - p1[1]], t2 = [q2[0] - q1[0], q2[1] - q1[1]], den = r[0] * t2[1] - r[1] * t2[0];
+    if (Math.abs(den) < 1e-9) continue;
+    const w = [q1[0] - p1[0], q1[1] - p1[1]], t = (w[0] * t2[1] - w[1] * t2[0]) / den, u = (w[0] * r[1] - w[1] * r[0]) / den;
+    const e = 1e-6;
+    if (t < -e || t > 1 + e || u < -e || u > 1 + e) continue;
+    const X = [p1[0] + r[0] * t, p1[1] + r[1] * t];
+    // (where both only end there, there's nothing to break)
+    const atEnd = (L) => dist(X, L.pts[0]) < 0.05 || dist(X, L.pts[L.pts.length - 1]) < 0.05;
+    if (atEnd(A) && atEnd(B)) continue;
+    return X;
+  }
+  return null;
+}
+function breakAt(wp) {
+  const bp = breakPick; breakPick = null;
+  if (!bp) return;
+  const byId = byIdMap();
+  const cands = bp.ids.map((id) => byId.get(id)).filter(Boolean)
+    .map((e) => ({ e, d: hitDistance(e, wp, byId) })).sort((a, b) => a.d - b.d);
+  const hit = cands[0];
+  if (!hit || hit.d > 14 / doc.view.scale) { toast('Not on either line: nothing broken'); renderOptions(); requestRender(); return; }
+  const parts = splitLineAt(hit.e, bp.X);
+  if (parts.length < 2) { toast('That line already ends there'); renderOptions(); requestRender(); return; }
+  commit(doc.elements.flatMap((x) => (x.id === hit.e.id ? parts : [x])));
+  selection.clear(); renderOptions(); requestRender();
+  toast('Line broken where they cross');
+}
+
 // A line cut in two where it passes X (both pieces keep its weight and style).
 function splitLineAt(e, X) {
   const c = e.pts.map((p) => [p[0], p[1]]), cum = cumLengths(c), L = cum[cum.length - 1];
@@ -5191,6 +5225,7 @@ function nudgeSelection(dx, dy) {
 // ---------- toolbar ----------
 function setTool(t) {
   if (lenEdit) closeLenBox();
+  breakPick = null;
   prefs.tool = t; savePrefs();
   texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
   if (t !== 'export') { viewPick = null; curViewId = null; }
@@ -5781,6 +5816,10 @@ function renderFloatBar() {
     add('Intersect', () => { selectMore = false; intersectSelection(false); });
     add('Corner: square', () => { selectMore = false; intersectSelection(true); });
     if (lw[0].type === lw[1].type) add('Corner: radius…', () => { selectMore = false; radiusSelection(); });
+    if (lw[0].type === 'line' && lw[1].type === 'line') {
+      const X = linesCross(lw[0], lw[1]);
+      if (X) add('Break line', () => { selectMore = false; breakPick = { ids: [lw[0].id, lw[1].id], X }; toast('Tap the line to break where they cross', 4000); });
+    }
   }
   floatBar.hidden = false;
   placeFloatBar();
