@@ -651,7 +651,9 @@ function render() {
     const [a, b] = [drag.start, drag.cur];
     ctx.setLineDash([6 / v.scale, 4 / v.scale]);
     ctx.strokeStyle = COLORS.select; ctx.lineWidth = 1 / v.scale;
-    ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+    if (drag.path) { // lasso: the loop drawn so far, closed back to where it started
+      ctx.beginPath(); drag.path.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]))); ctx.lineTo(b[0], b[1]); ctx.closePath(); ctx.stroke();
+    } else ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
     ctx.setLineDash([]);
   }
   // Export: the page window over the drawing, everything else dimmed
@@ -1120,6 +1122,49 @@ function mergeContinuation(el, els) {
     }
   }
   return null;
+}
+
+// ---------- joining two walls into one ----------
+// Two walls that meet end to end (their centrelines' ends together), running on in line (or bending
+// less than 35°, as a stroke drawn on from a wall's end does), same thickness and height: one wall.
+// A joint that runs dead straight leaves no corner behind. Openings on both keep their places.
+// Returns the new element list, or null when they can't join.
+function joinWalls(list, idA, idB, maxTurnDeg = 35) {
+  const A = list.find((x) => x.id === idA), B = list.find((x) => x.id === idB);
+  if (!A || !B || A.type !== 'wall' || B.type !== 'wall' || A === B) return null;
+  if (isClosed(A.pts) || isClosed(B.pts) || A.curve || B.curve) return null;
+  if (Math.abs(A.thick - B.thick) > 0.01 || !!A.partial !== !!B.partial || (A.h || 0) !== (B.h || 0) || (A.floor ?? null) !== (B.floor ?? null)) return null;
+  const ca = wallCenter(A), cb = wallCenter(B);
+  let best = null;
+  for (const aEnd of [true, false]) for (const bStart of [true, false]) {
+    const PA = aEnd ? ca[ca.length - 1] : ca[0], PB = bStart ? cb[0] : cb[cb.length - 1];
+    const d = dist(PA, PB);
+    if (d <= 0.75 && (!best || d < best.d)) best = { aEnd, bStart, d };
+  }
+  if (!best) return null;
+  // A running into the joint, B running away from it
+  const ra = best.aEnd ? ca : ca.slice().reverse(), rb = best.bStart ? cb : cb.slice().reverse();
+  const dOut = vNorm(vSub(ra[ra.length - 1], ra[ra.length - 2])), dOn = vNorm(vSub(rb[1], rb[0]));
+  if (dOut[0] * dOn[0] + dOut[1] * dOn[1] < Math.cos((maxTurnDeg * Math.PI) / 180)) return null;
+  const J = vMul(vAdd(ra[ra.length - 1], rb[0]), 0.5);
+  let pts = [...ra.slice(0, -1), J, ...rb.slice(1)];
+  // (dead straight through the joint: no corner left there)
+  const k = ra.length - 1, P = pts[k - 1], N = pts[k + 1];
+  const u = vNorm(vSub(N, P)), off = Math.abs((J[0] - P[0]) * u[1] - (J[1] - P[1]) * u[0]);
+  if (off < 0.05) pts = [...pts.slice(0, k), ...pts.slice(k + 1)];
+  const La = polylineLength(ca), Lb = polylineLength(cb);
+  const merged = faceWall({ ...A, pts, just: 'center', sketch: A.sketch || B.sketch });
+  delete merged.skel;
+  const remap = (op, rev, base, L) => (rev
+    ? { ...op, wallId: merged.id, s0: base + L - op.s1, s1: base + L - op.s0, flipH: !op.flipH, flipS: !op.flipS }
+    : { ...op, wallId: merged.id, s0: base + op.s0, s1: base + op.s1 });
+  return list.flatMap((x) => {
+    if (x.id === A.id) return [merged];
+    if (x.id === B.id) return [];
+    if (x.type === 'opening' && x.wallId === A.id) return [remap(x, !best.aEnd, 0, La)];
+    if (x.type === 'opening' && x.wallId === B.id) return [remap(x, !best.bStart, La, Lb)];
+    return [x];
+  });
 }
 
 // ---------- selection helpers ----------
@@ -3517,7 +3562,7 @@ function startSelectDrag(wp, sp) {
     }
     return;
   }
-  drag = { kind: 'marquee', start: wp, cur: wp };
+  drag = { kind: 'marquee', start: wp, cur: wp, ...(prefs.lasso ? { path: [wp] } : {}) };
 }
 
 function moveSelectDrag(wp, sp) {
@@ -3650,7 +3695,8 @@ function moveSelectDrag(wp, sp) {
     drag.moved = drag.moved || Math.abs(ds) > 0;
     preview = els.map((el) => (el.id === o.id ? { ...el, s0, s1: s0 + w } : el));
   } else if (drag.kind === 'marquee' || drag.kind === 'refPick') {
-    drag.cur = wp; if (drag.kind === 'refPick') requestRender();
+    drag.cur = wp;
+    if (drag.path && dist(wp, drag.path[drag.path.length - 1]) * doc.view.scale > 3) { drag.path.push(wp); requestRender(); } if (drag.kind === 'refPick') requestRender();
   }
 }
 
@@ -3674,14 +3720,24 @@ function endSelectDrag(cancelled) {
   if (d.kind === 'refPick') { if (!cancelled) refPickEnd(d); return; }
   if (d.kind === 'marquee') {
     const a = d.start, b = d.cur || d.start;
-    const box = { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) };
+    const loop = d.path && d.path.length > 2 ? [...d.path, b] : null;
+    const box = loop
+      ? { x0: Math.min(...loop.map((q) => q[0])), y0: Math.min(...loop.map((q) => q[1])), x1: Math.max(...loop.map((q) => q[0])), y1: Math.max(...loop.map((q) => q[1])) }
+      : { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) };
     if (!selectMore) selection.clear();
     if ((box.x1 - box.x0) * doc.view.scale > 6 || (box.y1 - box.y0) * doc.view.scale > 6) {
       const byId = byIdMap();
+      // (lasso: everything wholly inside the loop: its points, or for a piece without them its box's corners)
+      const inLoop = (el, r) => {
+        const P = el.type === 'wall' ? [...offsetPolyline(wallCenter(el), el.thick / 2, false), ...offsetPolyline(wallCenter(el), -el.thick / 2, false)]
+          : el.pts && el.pts.length ? el.pts : [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]];
+        return P.every((q) => pointInPolygon(q, loop));
+      };
       for (const el of doc.elements) {
         const r = elementBounds(el, byId);
         if (el.type === 'elev' && el.ref && el.refLock) continue;
-        if (el.type !== 'area' && r && r.x0 >= box.x0 && r.x1 <= box.x1 && r.y0 >= box.y0 && r.y1 <= box.y1) selection.add(el.id);
+        if (el.type === 'area' || !r || r.x0 < box.x0 || r.x1 > box.x1 || r.y0 < box.y0 || r.y1 > box.y1) continue;
+        if (!loop || inLoop(el, r)) selection.add(el.id);
       }
       // roofs, patios and decks on the walls picked come along (their overhangs often reach past the box)
       const wallsIn = doc.elements.filter((e) => e.type === 'wall' && selection.has(e.id));
@@ -3710,7 +3766,21 @@ function endSelectDrag(cancelled) {
   const badRoof = !cancelled && p && d.kind === 'vertex' && d.poly ? p.find((x) => x.id === d.h.id && x.type === 'roof' && !roofShapeOK(x)) : null;
   if (d.poly) roofBad = null;
   if (badRoof) refuseRoof(badRoof);
-  else if (!cancelled && p && (d.kind === 'vertex' || d.moved)) commit(keepJoints(doc.elements, p, d.kind !== 'vertex'));
+  else if (!cancelled && p && (d.kind === 'vertex' || d.moved)) {
+    let next = keepJoints(doc.elements, p, d.kind !== 'vertex');
+    // a wall's end dragged onto the end of another running on in line: they become one wall
+    if (d.kind === 'vertex' && !d.poly) {
+      const w = next.find((x) => x.id === d.h.id);
+      if (w && w.type === 'wall' && (d.h.idx === 0 || d.h.idx === w.pts.length - 1)) {
+        for (const o of next) {
+          if (o.type !== 'wall' || o.id === w.id) continue;
+          const j = joinWalls(next, o.id, w.id, 3);
+          if (j) { next = j; selection.delete(w.id); toast('Joined into one wall (Undo to keep them apart)'); break; }
+        }
+      }
+    }
+    commit(next);
+  }
   else if (!cancelled && d.kind === 'move' && !d.moved && d.untap) {
     const g = d.untap.group;
     for (const e of doc.elements) if (e.id === d.untap.id || (g && e.group === g)) selection.delete(e.id);
@@ -6122,6 +6192,12 @@ function renderFloatBar() {
     add('Intersect', () => { selectMore = false; intersectSelection(false); });
     add('Corner: square', () => { selectMore = false; intersectSelection(true); });
     if (lw[0].type === lw[1].type) add('Corner: radius…', () => { selectMore = false; radiusSelection(); });
+    if (lw.every((e) => e.type === 'wall') && joinWalls(doc.elements, lw[0].id, lw[1].id)) add('Join', () => {
+      selectMore = false;
+      const j = joinWalls(doc.elements, lw[0].id, lw[1].id);
+      if (!j) return;
+      selection.delete(lw[1].id); commit(j); renderOptions(); requestRender(); toast('Joined into one wall');
+    });
     if (lw.every((e) => e.type === 'wall')) add('Align…', () => { selectMore = false; alignPick = { ids: [lw[0].id, lw[1].id] }; toast('Tap the face to line up with: the other wall slides over to it', 4000); });
     if (lw[0].type === 'line' && lw[1].type === 'line') {
       const X = linesCross(lw[0], lw[1]);
@@ -6604,6 +6680,7 @@ function renderOptionsBar() {
       }
       if (!sel.length) {
         selectMore = false;
+        seg([['box', 'Box'], ['lasso', 'Lasso']], () => (prefs.lasso ? 'lasso' : 'box'), (v) => { prefs.lasso = v === 'lasso'; savePrefs(); renderOptions(); });
         button('Clean up joints', cleanupJoints);
         if (doc && doc.elements.some((e) => e.type === 'wall')) {
           if (elevFresh) {
@@ -6631,7 +6708,7 @@ function renderOptionsBar() {
         // notes left upside down (say, by rotating the whole drawing before this was automatic)
         const flipped = doc ? doc.elements.filter((e) => e.type === 'text' && textUpsideDown(e)) : [];
         if (flipped.length) button(`Turn ${flipped.length} note${flipped.length > 1 ? 's' : ''} upright`, () => { commit(doc.elements.map(uprightText)); renderOptions(); });
-        label('Tap an item to select it, or drag a box around several');
+        label(prefs.lasso ? 'Tap an item to select it, or draw a loop around several' : 'Tap an item to select it, or drag a box around several');
         break;
       }
       const types = new Set(sel.map((e) => e.type));
