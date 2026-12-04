@@ -5425,7 +5425,7 @@ const TOOL_POPS = {
       section('Thickness').thicknessSeg(() => prefs.wallThick, (n) => { prefs.wallThick = n; savePrefs(); renderOptions(); });
       // (as you travel along the stroke: its left face has the wall on its right, and the other way round;
       //  the wall's just says which side its body is on)
-      section('The stroke you draw is the wall\'s (as you draw it)').seg([['right', 'Left face'], ['center', 'Centerline'], ['left', 'Right face']],
+      section('The stroke you draw is the wall\'s face (as you draw it)').seg([['right', 'Left face'], ['center', 'Centerline'], ['left', 'Right face']],
         () => prefs.wallJust, (v) => { prefs.wallJust = v; savePrefs(); renderOptions(); });
       // full height (cut by the plan), or a partial-height wall seen from above
       section('Height').seg([['full', 'Full height'], ['partial', 'Partial height']], () => (prefs.wallPartial ? 'partial' : 'full'), (v) => { prefs.wallPartial = v === 'partial'; savePrefs(); renderOptions(); });
