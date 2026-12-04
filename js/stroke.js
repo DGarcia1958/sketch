@@ -146,7 +146,17 @@ export function interpretStroke(raw, mode, ctx) {
   if (raw.length < 2) return null;
   const px = 1 / ctx.scale;
   if (polylineLength(raw) < 6 * px) return null; // a tap, not a stroke
-  raw = trimHooks(raw, px, ctx);
+  {
+    // Trim touch-down / lift-off flicks, but where the Pencil touched down (or lifted)
+    // right on something to snap to, the stroke still starts (ends) there.
+    const t = trimHooks(raw, px, ctx);
+    if (t !== raw && t.length >= 2) {
+      const on = (p) => snapPoint(p, ctx, { grid: false }).kind !== 'none';
+      if (t[0] !== raw[0] && on(raw[0])) t[0] = raw[0];
+      if (t[t.length - 1] !== raw[raw.length - 1] && on(raw[raw.length - 1])) t[t.length - 1] = raw[raw.length - 1];
+    }
+    raw = t;
+  }
   // If the stroke ENDS by running into the end of a wall/line (and not the
   // start), work on it backwards so it continues smoothly out of that end.
   let reversed = false;
@@ -749,7 +759,23 @@ function interpretStraight(raw, ctx, wavy = 0, strict = false) {
     const runLen = (g) => (g.line ? dist(g.A, g.B) : 0);
     const small = (g, nb) => g.line && nb.line && runLen(g) * ctx.scale < 30 && runLen(g) < 0.3 * runLen(nb);
     if (segs.length >= 2 && small(segs[segs.length - 1], segs[segs.length - 2])) segs.pop();
-    if (segs.length >= 2 && small(segs[0], segs[1])) { segs.shift(); start[0] = segs[0].A[0]; start[1] = segs[0].A[1]; }
+    if (segs.length >= 2 && small(segs[0], segs[1])) {
+      segs.shift();
+      const g = segs[0];
+      if (startSnap.kind !== 'none' && g.line) {
+        // The start had snapped to something (a corner, an end, a wall): keep it there,
+        // and run the next stretch from it in its own direction.
+        const u = norm(sub(g.B, g.A)), nx = segs[1];
+        let B = null;
+        if (nx && nx.line) {
+          const v = norm(sub(nx.B, nx.A)), den = u[0] * v[1] - u[1] * v[0];
+          if (Math.abs(den) > 0.2) { const w = sub(nx.A, start); const t = (w[0] * v[1] - w[1] * v[0]) / den; if (t > 0) B = add(start, mul(u, t)); }
+        }
+        if (!B) { const L = dist(g.A, g.B); B = add(start, mul(u, ctx.strictAngle ? Math.max(1, Math.round(L)) : L)); }
+        g.A = start; g.B = B;
+        if (nx && nx.line) nx.A = B;
+      } else { start[0] = g.A[0]; start[1] = g.A[1]; }
+    }
   }
   // 3. Lay down the points, adding Sketch-mode waviness along straight runs.
   //    The clean skeleton is kept too, so the intended line is never lost.

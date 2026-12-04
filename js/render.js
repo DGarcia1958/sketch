@@ -64,6 +64,7 @@ function endJoins(w, center, walls) {
   const res = [];
   for (const E of [center[0], center[center.length - 1]]) {
     let kind = 'free', other = null;
+    const others = []; // every wall this end runs into (where several meet, the end fills to all)
     for (const o of walls) {
       if (o === w) continue;
       const bx = wallBox(o);
@@ -73,10 +74,11 @@ function endJoins(w, center, walls) {
       if (c.d <= o.thick / 2 + 0.3) {
         const nearEnd = Math.min(dist(E, oc[0]), dist(E, oc[oc.length - 1])) <= o.thick * 0.75 + 0.3;
         const k = nearEnd && !isClosed(oc) ? 'corner' : 'tee';
+        others.push({ o, kind: k });
         if (kind === 'free' || k === 'corner') { kind = k; other = o; }
       }
     }
-    res.push({ kind, other });
+    res.push({ kind, other, others });
   }
   return res;
 }
@@ -258,11 +260,28 @@ function makePatch(w, pts, k, join) {
   const tAt = (off) => { const t = lineHit(add(E, mul(n, off)), d, base, m); return t == null ? 0 : t; };
   const back = Math.max(0, -Math.min(tAt(h + 0.5), tAt(-h - 0.5)));
   const Eb = add(E, mul(d, -back));
+  // Other walls this end also runs into (e.g. it lands where two walls already
+  // meet): each edge reaches as far as any of them really covers, so no notch
+  // is left between them.
+  const extra = [];
+  for (const x of join.others || []) {
+    if (x.o === join.other) continue;
+    const xc = wallCenter(x.o), cc = closestOnPolyline(E, xc);
+    const xm = norm(sub(xc[Math.min(cc.seg + 1, xc.length - 1)], xc[cc.seg]));
+    if (Math.abs(d[0] * xm[1] - d[1] * xm[0]) < 0.3) continue;
+    extra.push({ base: cc.point, m: xm, xc, xh: x.o.thick / 2 }); // (to its centreline: inside it, so no outline is drawn)
+  }
   const edge = (off, lineOff) => {
     const P = add(Eb, mul(n, off));
     const Q = add(base, mul(nrm, lineOff));
     let t = lineHit(P, d, Q, m);
     if (t == null) t = 0;
+    for (const x of extra) {
+      const tx = lineHit(P, d, x.base, x.m);
+      if (tx == null || tx <= t || tx > lim) continue;
+      const hit = add(P, mul(d, tx)); // only where that wall is really there
+      if (closestOnPolyline(hit, x.xc).d <= x.xh) t = tx;
+    }
     t = Math.max(-lim, Math.min(lim, t));
     return [P, add(P, mul(d, t)), t];
   };
