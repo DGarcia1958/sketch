@@ -1020,7 +1020,7 @@ function buildSnapCtx(excludeIds = null, tool = prefs.tool) {
         for (const q of t.corners) if (dist(q, E) <= w.thick / 2 + 0.05 && Math.abs((q[0] - E[0]) * d[0] + (q[1] - E[1]) * d[1]) < 0.05) endDirs.set(q, d);
       }
     }
-    if (faceDraw) endpoints.push(...t.corners);
+    if (faceDraw) { endpoints.push(...t.corners); lineExtras = { faceDraw: true, faces }; } // (a face meets faces and face corners, not centrelines)
     else lineExtras = { faceCorners: t.corners, faces };
   }
   return {
@@ -1768,7 +1768,8 @@ function finishStroke(raw) {
     const targets = prefs.tool === 'wall'
       ? doc.elements.filter((x) => x.type === 'wall').map((w) => ({ pts: wallCenter(w), h: w.thick / 2 }))
       : doc.elements.filter((x) => x.type === 'line').map((l) => ({ pts: l.pts, h: 0 }));
-    if (!freeHeld) result.pts = fitEndsToTargets(result.pts, targets, joinReach());
+    // (a wall drawn by a face already snapped to the faces it meets: its ends stay put)
+    if (!freeHeld && !(prefs.tool === 'wall' && prefs.wallJust !== 'center')) result.pts = fitEndsToTargets(result.pts, targets, joinReach());
   }
   const reach = joinReach();
   // A stroke worked backwards keeps its body on the side you drew it.
@@ -1818,7 +1819,7 @@ function finishStroke(raw) {
       : [...list, fin];
   }
   // a new wall that makes a corner with another's end: both ends meet on the centrelines
-  if (el.type === 'wall') {
+  if (el.type === 'wall' && prefs.wallJust === 'center') { // (a wall drawn by a face stays where its face was drawn)
     const ids = new Set(list.filter((x) => !others.includes(x)).map((x) => x.id));
     list = meetCornersIn(list, ids);
   }

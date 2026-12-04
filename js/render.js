@@ -62,16 +62,28 @@ function wallBox(o) {
 }
 function endJoins(w, center, walls) {
   const res = [];
-  for (const E of [center[0], center[center.length - 1]]) {
+  const n = center.length, h = w.thick / 2;
+  for (const atStart of [true, false]) {
+    const E = atStart ? center[0] : center[n - 1];
+    const P = atStart ? center[1] : center[n - 2];
+    const u = norm(sub(E, P)), nn = [-u[1], u[0]];
+    // (a wall drawn by its face may meet others only at a corner of its end)
+    const probes = [E, add(E, mul(nn, h)), add(E, mul(nn, -h))];
     let kind = 'free', other = null;
     const others = []; // every wall this end runs into (where several meet, the end fills to all)
     for (const o of walls) {
       if (o === w) continue;
       const bx = wallBox(o);
-      if (E[0] < bx.x0 || E[0] > bx.x1 || E[1] < bx.y0 || E[1] > bx.y1) continue; // too far to meet
+      if (E[0] < bx.x0 - h || E[0] > bx.x1 + h || E[1] < bx.y0 - h || E[1] > bx.y1 + h) continue; // too far to meet
       const oc = wallCenter(o);
       const c = closestOnPolyline(E, oc);
-      if (c.d <= o.thick / 2 + 0.3) {
+      let touches = c.d <= o.thick / 2 + 0.3;
+      if (!touches && !isClosed(oc)) {
+        // a corner of this end just inside the other's outline (its mitred corners included)
+        const poly = [...offsetPolyline(oc, o.thick / 2, false), ...offsetPolyline(oc, -o.thick / 2, false).reverse()];
+        touches = probes.slice(1).some((q) => pointInQuad(add(q, mul(u, 0.3)), poly));
+      }
+      if (touches) {
         const nearEnd = Math.min(dist(E, oc[0]), dist(E, oc[oc.length - 1])) <= o.thick * 0.75 + 0.3;
         const k = nearEnd && !isClosed(oc) ? 'corner' : 'tee';
         others.push({ o, kind: k });
@@ -314,7 +326,9 @@ export function prepareWalls(elements) {
         : [0, 1].map((k) => (piece.openEnd[k] || !fullJoins ? { kind: 'free' } : fullJoins[k]));
       const patches = joins.map((j, k) => ((j.kind === 'corner' || j.kind === 'tee') && !piece.closed ? makePatch(w, piece.pts, k, j) : null));
       // Ends without a patch (free, or a near-parallel joint) use a plain extension.
-      const inner = joins.map((j, k) => (patches[k] ? -patches[k].back : j.kind === 'corner' ? Math.min(w.thick / 2, j.other.thick / 2)
+      // (walls meeting end to end in line: the thinner one tucks into the thicker, which
+      //  stops at its own end, so a jog in the face shows exactly where they meet)
+      const inner = joins.map((j, k) => (patches[k] ? -patches[k].back : j.kind === 'corner' ? (w.thick > j.other.thick + 0.01 ? 0 : Math.min(w.thick / 2, j.other.thick / 2))
         : j.kind === 'tee' ? Math.min(w.thick / 2, j.other.thick / 4) : 0));
       const ext = piece.closed ? piece.pts : extendEnds(piece.pts, inner[0], inner[1]);
       out.push({ w, pts: piece.pts, closed: piece.closed, joins, inner, ext, patches, h: w.thick / 2 });

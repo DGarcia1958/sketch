@@ -48,7 +48,7 @@ export function snapPoint(p, ctx, { grid = true, allowPaths = true, exclude = nu
     if (best) return best;
   }
   // 1b. Anywhere on the end of a wall counts as its end (not only the centre point).
-  if (!ctx.faceCorners) for (const w of ctx.walls) {
+  if (!ctx.faceCorners && !ctx.faceDraw) for (const w of ctx.walls) {
     if (!w.ends) continue;
     [w.center[0], w.center[w.center.length - 1]].forEach((E, k) => {
       const d = dist(p, E);
@@ -59,7 +59,7 @@ export function snapPoint(p, ctx, { grid = true, allowPaths = true, exclude = nu
   if (best) return best;
   if (allowPaths) {
     // 2. Onto another wall's centreline (when drawing walls) or onto a line
-    if (ctx.tool === 'wall') {
+    if (ctx.tool === 'wall' && !ctx.faceDraw) {
       for (const w of ctx.walls) {
         const c = closestOnPolyline(p, w.center);
         if (c.d < w.thick / 2 + R && (!best || c.d < best.d)) best = { point: c.point, d: c.d, kind: 'wall', path: w.center };
