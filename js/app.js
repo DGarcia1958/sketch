@@ -5400,7 +5400,7 @@ window.addEventListener('keydown', (e) => {
   else if (mod && k === 'd') { e.preventDefault(); duplicateSelection(); }
   else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) (prefs.tool === 'fill' ? deleteFillSelection() : deleteSelection());
   else if (!mod && e.key === 'Escape') { selection.clear(); pendingCut = null; dimChain = []; dimEdit = null; pendingDoor = null; flPick = false; $('#banner').hidden = true; hideChooser(); renderOptions(); requestRender(); }
-  else if (!mod && { v: 1, s: 1, l: 1, w: 1, r: 1, t: 1, x: 1, u: 1, a: 1, d: 1, o: 1, f: 1, e: 1, k: 1, c: 1 }[k]) setTool({ v: 'select', s: 'stretch', l: 'line', w: 'wall', r: 'rect', t: 'trim', x: 'text', u: 'furn', a: 'area', d: 'dim', o: 'opening', f: 'fill', e: 'erase', k: 'roof', c: 'ceiling' }[k]);
+  else if (!mod && { v: 1, s: 1, l: 1, w: 1, r: 1, t: 1, x: 1, u: 1, a: 1, d: 1, o: 1, f: 1, e: 1, k: 1, c: 1 }[k]) { if (k === 'r' && (prefs.tool === 'line' || prefs.tool === 'wall')) { prefs.rectKind = prefs.tool; savePrefs(); } setTool({ v: 'select', s: 'stretch', l: 'line', w: 'wall', r: 'rect', t: 'trim', x: 'text', u: 'furn', a: 'area', d: 'dim', o: 'opening', f: 'fill', e: 'erase', k: 'roof', c: 'ceiling' }[k]); }
 });
 window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') spaceDown = false;
@@ -5480,7 +5480,7 @@ function setTool(t) {
   if (t !== 'ceiling') { ceilPts = []; ceilPick = null; ceilLowTap = false; }
   if (t !== 'roof') { roofPts = []; roofPick = null; roofEdge = null; roofMixed = null; roofDrag = null; roofCorner = null; }
   if (t !== 'dim') { dimLast = null; dimMeasure = 'auto'; dimEdit = null; }
-  document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+  document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === (t === 'rect' ? (prefs.rectKind === 'line' ? 'line' : 'wall') : t)));
   snapMark = null;
   if (t !== 'select') selection.clear();
   if (t !== 'stretch') stretchBox = null;
@@ -5768,6 +5768,14 @@ document.querySelectorAll('.seg[data-pref]').forEach((el) => {
   bindSeg(el, () => prefs[k], (v) => { prefs[k] = v; savePrefs(); requestRender(); });
 });
 
+// Line and Wall tools: draw Straight, Curve, or a Rectangle (dragged corner to corner)
+function drawKindSeg(seg, kind) {
+  seg([['straight', 'Straight'], ['curve', 'Curve'], ['rect', 'Rectangle']], () => (prefs.tool === 'rect' ? 'rect' : prefs.lineKind), (v) => {
+    if (v === 'rect') { prefs.rectKind = kind; savePrefs(); setTool('rect'); return; }
+    prefs.lineKind = v; savePrefs();
+    if (prefs.tool === 'rect') setTool(kind); else renderOptions();
+  });
+}
 function renderOptions() { renderOptionsBar(); holdDrawingStill(); renderFloatBar(); if (!toolPop.hidden) buildToolPop(); }
 
 // ---------- export (Stage 4) ----------
@@ -6181,7 +6189,7 @@ function renderOptionsBar() {
   switch (prefs.tool) {
     case 'line':
       toolPopButton('line', box);
-      seg([['straight', 'Straight'], ['curve', 'Curve']], () => prefs.lineKind, (v) => { prefs.lineKind = v; savePrefs(); renderOptions(); });
+      drawKindSeg(seg, 'line');
       label(prefs.lineKind === 'curve' ? 'Draw a curve with the Pencil' : 'Draw with the Pencil: lines follow the grids (Q: any angle)');
       break;
     case 'text':
@@ -6419,9 +6427,10 @@ function renderOptionsBar() {
       }
       break;
     }
-    case 'rect':
-      toolPopButton('rect', box);
-      label('Drag from one corner to the opposite corner');
+    case 'rect': // (part of the Line and Wall tools: a box of lines or of walls)
+      toolPopButton(prefs.rectKind === 'line' ? 'line' : 'wall', box);
+      drawKindSeg(seg, prefs.rectKind === 'line' ? 'line' : 'wall');
+      label(prefs.rectKind === 'wall' ? 'Drag from one outside corner to the opposite one' : 'Drag from one corner to the opposite corner');
       break;
     case 'trim':
       label(trimCut ? 'Now tap the piece to remove (it goes back to the cut), or cut again further along' : 'Tap a piece of wall/line to trim it back to where it meets others, or cut across first to choose where it stops');
@@ -6480,7 +6489,7 @@ function renderOptionsBar() {
       break;
     case 'wall':
       toolPopButton('wall', box);
-      seg([['straight', 'Straight'], ['curve', 'Curve']], () => prefs.lineKind, (v) => { prefs.lineKind = v; savePrefs(); renderOptions(); });
+      drawKindSeg(seg, 'wall');
       label(prefs.lineKind === 'curve' ? 'Draw a curved wall with the Pencil' : 'Draw with the Pencil: walls follow the grids (Q: any angle)');
       break;
     case 'opening':
