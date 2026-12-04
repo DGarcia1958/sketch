@@ -62,6 +62,8 @@ const prefs = Object.assign({
 prefs.feel = Object.assign({}, DEFAULT_FEEL, prefs.feel || {});
 const savePrefs = () => localStorage.setItem('sketch-prefs', JSON.stringify(prefs));
 if (prefs.textH === 4) prefs.textH = 5; // XS notes are now 5" tall
+prefs.mode = 'straight'; // (the old Sketch look is gone: lines are Straight or Curve, prefs.lineKind)
+if (prefs.lineKind !== 'curve') prefs.lineKind = 'straight';
 
 // ---------- document ----------
 let doc = null;
@@ -294,6 +296,7 @@ function gridList() {
 function render() {
   if (!doc) return;
   const v = doc.view;
+  if (lenEdit) placeLenBox();
   // (Export: the picked sheet's own floor, or the roof plan)
   const els = preview || (prefs.tool === 'export' ? sheetElements(curSheet()) : doc.elements);
   // Export preview in White: black lines on white, as it will print
@@ -511,9 +514,15 @@ function render() {
       ctx.lineWidth = prefs.wallThick;
       ctx.stroke();
     }
-    ctx.strokeStyle = prefs.tool === 'opening' ? 'rgba(255,140,140,0.95)' : 'rgba(255,255,255,0.85)';
+    ctx.strokeStyle = prefs.tool === 'opening' ? 'rgba(255,140,140,0.95)' : live.clean ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.85)';
     ctx.lineWidth = 1.5 / v.scale;
     ctx.stroke();
+    // what the stroke will become (Straight or Curve)
+    if (live.clean && live.clean.length > 1) {
+      ctx.beginPath(); ctx.moveTo(live.clean[0][0], live.clean[0][1]);
+      for (const p of live.clean) ctx.lineTo(p[0], p[1]);
+      ctx.strokeStyle = COLORS.select; ctx.lineWidth = 2 / v.scale; ctx.stroke();
+    }
   }
   // Pending first cut of an opening
   if (pendingCut) {
@@ -888,6 +897,27 @@ function buildSnapCtx(excludeIds = null, tool = prefs.tool) {
       endpoints.push(...el.pts); // straight-mode vertices are few and useful
     }
   }
+  // Nodes: the middle of each straight run, and where lines (or walls) cross.
+  // (A stroke's end only takes one if that keeps it on its grid direction.)
+  const runs = els.filter((e) => (e.type === 'line' || e.type === 'wall') && !e.sketch && !e.curve && e.pts && e.pts.length >= 2 && !(tool === 'line' && e.type === 'wall' && !excludeIds));
+  const midpoints = [];
+  for (const e of runs) for (let i = 1; i < e.pts.length; i++) midpoints.push([(e.pts[i - 1][0] + e.pts[i][0]) / 2, (e.pts[i - 1][1] + e.pts[i][1]) / 2]);
+  const crossings = [];
+  if (runs.length < 400) {
+    const segsOf = (e) => { const out = []; for (let i = 1; i < e.pts.length; i++) out.push([e.pts[i - 1], e.pts[i]]); return out; };
+    const box = (e) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of e.pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); } return [x0, y0, x1, y1]; };
+    const boxes = runs.map(box), segs = runs.map(segsOf);
+    for (let a = 0; a < runs.length; a++) for (let b = a + 1; b < runs.length; b++) {
+      const A = boxes[a], B = boxes[b];
+      if (A[0] > B[2] || B[0] > A[2] || A[1] > B[3] || B[1] > A[3]) continue;
+      for (const [p1, p2] of segs[a]) for (const [q1, q2] of segs[b]) {
+        const r = [p2[0] - p1[0], p2[1] - p1[1]], t2 = [q2[0] - q1[0], q2[1] - q1[1]], den = r[0] * t2[1] - r[1] * t2[0];
+        if (Math.abs(den) < 1e-9) continue;
+        const w = [q1[0] - p1[0], q1[1] - p1[1]], t = (w[0] * t2[1] - w[1] * t2[0]) / den, u = (w[0] * r[1] - w[1] * r[0]) / den;
+        if (t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6) crossings.push([p1[0] + r[0] * t, p1[1] + r[1] * t]);
+      }
+    }
+  }
   // Which way each open end points (for carrying a new stroke straight on from it).
   const endDirs = new Map();
   for (const el of els) {
@@ -922,7 +952,8 @@ function buildSnapCtx(excludeIds = null, tool = prefs.tool) {
       ends: isClosed(w.pts) ? null : [w.pts[0], w.pts[w.pts.length - 1]],
     })),
     lines: [...els.filter((e) => e.type === 'line').map((l) => l.pts), ...els.filter((e) => e.type === 'elev' && !(e.ref && prefs.showRefs === false)).flatMap((e) => elevView(e).lines.map((l) => l.pts))],
-    endpoints: [...endpoints, ...els.filter((e) => e.type === 'elev' && !(e.ref && prefs.showRefs === false)).flatMap((e) => elevView(e).lines.flatMap((l) => (isClosed(l.pts) ? l.pts : [l.pts[0], l.pts[l.pts.length - 1]])))],
+    midpoints,
+    endpoints: [...endpoints, ...crossings, ...els.filter((e) => e.type === 'elev' && !(e.ref && prefs.showRefs === false)).flatMap((e) => elevView(e).lines.flatMap((l) => (isClosed(l.pts) ? l.pts : [l.pts[0], l.pts[l.pts.length - 1]])))],
     tool,
     feel: prefs.feel,
   };
@@ -1151,6 +1182,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (e.button !== 0 && e.pointerType === 'mouse') return;
+  if (lenEdit) closeLenBox();
   if (matchPick) { const wp = toWorld(sx, sy); setTimeout(() => doMatch(wp), 0); return; }
   if (elevPick) { const wp = toWorld(sx, sy); setTimeout(() => elevationsFrom(wp), 0); return; }
   if (groundPick) { const wp = toWorld(sx, sy); setTimeout(() => placeSpot(wp), 0); return; }
@@ -1372,6 +1404,7 @@ function onPointerMove(e) {
   {
     const d = moveDeltaNow(), [x, y] = localXY(e);
     moveReadout = d ? { d, at: [x, y] } : drag && (drag.kind === 'wallTop' || drag.kind === 'mull' || drag.kind === 'fsize') ? moveReadout : null;
+    if (live && (prefs.tool === 'line' || prefs.tool === 'wall')) liveLength([x, y]);
   }
   requestRender();
 }
@@ -1512,6 +1545,81 @@ canvas.addEventListener('pointercancel', (e) => endPointer(e, true));
 canvas.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch' && penId === null) { snapMark = null; requestRender(); } });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
+// While a line or wall is drawn: what it will become, and the length of its last run.
+function strokeKind() { return prefs.lineKind === 'curve' ? 'curve' : 'strict'; }
+function liveSnapCtx() {
+  let c = snapCtxCache || (snapCtxCache = buildSnapCtx());
+  if (freeHeld) c = { ...c, faceCorners: [], faces: [], endDirs: new Map(), snapInc: 0, grids: [], walls: [], lines: [], endpoints: [], midpoints: [], feel: { ...c.feel, snapPx: 0, angleTol: 0 } };
+  return c;
+}
+function liveLength(at) {
+  const now = performance.now();
+  if (live.t && now - live.t < 45) { if (live.text) moveReadout = { text: live.text, at }; return; }
+  live.t = now;
+  const r = live.pts.length > 2 ? interpretStroke(live.pts, strokeKind(), liveSnapCtx()) : null;
+  live.clean = r ? r.pts : null;
+  if (!r) { live.text = null; return; }
+  const n = r.pts.length;
+  const L = r.curve ? polylineLength(r.pts) : dist(r.pts[n - 2], r.pts[n - 1]);
+  live.text = r.curve ? `Curve ${formatInches(L)}` : formatInches(L);
+  moveReadout = { text: live.text, at };
+}
+
+// After a straight line or wall is drawn, its last run's length can be typed in a box
+// beside it (Return sets it; the run keeps its start and direction).
+let lenEdit = null; // { id, atEnd }
+const lenBox = document.createElement('div');
+lenBox.id = 'len-box'; lenBox.hidden = true;
+lenBox.innerHTML = '<span>Length</span><input type="text" inputmode="text" autocomplete="off" autocorrect="off" spellcheck="false"><button class="btn">Set</button>';
+document.body.append(lenBox);
+const lenInput = lenBox.querySelector('input');
+lenBox.addEventListener('pointerdown', (e) => e.stopPropagation());
+function closeLenBox() { lenEdit = null; lenBox.hidden = true; lenInput.blur(); }
+function lenRun(el, atEnd) {
+  const n = el.pts.length;
+  return atEnd ? [el.pts[n - 2], el.pts[n - 1]] : [el.pts[1], el.pts[0]];
+}
+function openLenBox(id, atEnd) {
+  const el = doc.elements.find((x) => x.id === id);
+  if (!el || el.curve || !el.pts || el.pts.length < 2) { closeLenBox(); return; }
+  lenEdit = { id, atEnd };
+  const [A, B] = lenRun(el, atEnd);
+  lenInput.value = formatInches(dist(A, B));
+  lenBox.hidden = false;
+  placeLenBox();
+}
+function placeLenBox() {
+  if (!lenEdit) return;
+  const el = doc.elements.find((x) => x.id === lenEdit.id);
+  if (!el) { closeLenBox(); return; }
+  const [A, B] = lenRun(el, lenEdit.atEnd), m = toScreen([(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]);
+  const r = canvas.getBoundingClientRect();
+  // beside the run, not on it: to the right of an upright one, below a level one
+  const upright = Math.abs(B[1] - A[1]) > Math.abs(B[0] - A[0]);
+  const x = upright ? m[0] + 22 : m[0] - 90, y = upright ? m[1] - 20 : m[1] + 18;
+  lenBox.style.left = `${Math.max(8, Math.min(innerWidth - 220, r.left + x))}px`;
+  lenBox.style.top = `${Math.max(8, Math.min(innerHeight - 60, r.top + y))}px`;
+}
+function applyLenBox() {
+  if (!lenEdit) return;
+  const L = parseLength(lenInput.value);
+  const el = doc.elements.find((x) => x.id === lenEdit.id);
+  if (!el || !L || L <= 0) { toast('Type a length like 12\'6, 42 or 3\'-6 1/2"'); return; }
+  const [A, B] = lenRun(el, lenEdit.atEnd), d = dist(A, B) || 1;
+  const P = [A[0] + ((B[0] - A[0]) / d) * L, A[1] + ((B[1] - A[1]) / d) * L];
+  const pts = el.pts.map((p) => [p[0], p[1]]);
+  if (lenEdit.atEnd) pts[pts.length - 1] = P; else pts[0] = P;
+  commit(doc.elements.map((x) => (x.id === el.id ? { ...x, pts } : x)));
+  toast(`Set to ${formatInches(L)}`);
+  closeLenBox(); requestRender();
+}
+lenInput.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') { e.preventDefault(); applyLenBox(); }
+  else if (e.key === 'Escape') closeLenBox();
+});
+lenBox.querySelector('button').addEventListener('click', (e) => { e.stopPropagation(); applyLenBox(); });
+
 function finishStroke(raw) {
   let sctx = snapCtxCache || buildSnapCtx();
   // Q held: nothing to snap to (no ends, walls, lines or grid; no angle locking)
@@ -1556,7 +1664,7 @@ function finishStroke(raw) {
       return;
     }
   }
-  const result = interpretStroke(raw, prefs.mode, sctx);
+  const result = interpretStroke(raw, strokeKind(), sctx);
   if (!result) return;
   // a line drawn across an elevation window's glass: a mullion
   if (prefs.tool === 'line') {
@@ -1583,9 +1691,9 @@ function finishStroke(raw) {
   const just = result.reversed && prefs.wallJust !== 'center' ? (prefs.wallJust === 'left' ? 'right' : 'left') : prefs.wallJust;
   const skel = result.skel ? syncSkel(result.skel, result.pts) : null;
   const el = prefs.tool === 'wall'
-    ? { id: uid(), type: 'wall', pts: result.pts, thick: prefs.wallThick, just, sketch: result.sketch, ...(skel ? { skel } : {}), ...(prefs.wallPartial ? { partial: true, h: prefs.partialH || 42 } : {}) }
+    ? { id: uid(), type: 'wall', pts: result.pts, thick: prefs.wallThick, just, sketch: result.sketch, ...(skel ? { skel } : {}), ...(result.curve ? { curve: true } : {}), ...(prefs.wallPartial ? { partial: true, h: prefs.partialH || 42 } : {}) }
     : {
-      id: uid(), type: 'line', pts: result.pts, weight: prefs.weight, sketch: result.sketch, ...(skel ? { skel } : {}),
+      id: uid(), type: 'line', pts: result.pts, weight: prefs.weight, sketch: result.sketch, ...(skel ? { skel } : {}), ...(result.curve ? { curve: true } : {}),
       arrowStart: prefs.arrows === 'start' || prefs.arrows === 'both',
       arrowEnd: prefs.arrows === 'end' || prefs.arrows === 'both',
       ...(prefs.dash !== 'solid' ? { dash: prefs.dash } : {}),
@@ -1605,15 +1713,25 @@ function finishStroke(raw) {
     return x.skel ? { ...x, pts, skel: syncSkel(x.skel, pts) } : { ...x, pts };
   });
   const m = mergeContinuation(el, others);
+  // (the length box goes on the run the stroke ended with)
+  const endP = result.reversed ? el.pts[0] : el.pts[el.pts.length - 1];
+  const boxOn = (x) => {
+    if (result.closed || result.curve || !x || !x.pts) return;
+    const n = x.pts.length;
+    if (dist(x.pts[n - 1], endP) < 0.01) openLenBox(x.id, true);
+    else if (dist(x.pts[0], endP) < 0.01) openLenBox(x.id, false);
+  };
   if (m) {
     commit(others.map((x) => {
       if (x.id === m.merged.id) return m.merged;
       if (m.shift && x.type === 'opening' && x.wallId === m.merged.id) return { ...x, s0: x.s0 + m.shift, s1: x.s1 + m.shift };
       return x;
     }));
+    boxOn(m.merged);
     return;
   }
   commit([...others, el]);
+  boxOn(el);
 }
 
 // How far an end may reach or trim to meet a wall: follows the Snap reach setting.
@@ -3612,6 +3730,18 @@ function intersectSelection(corner) {
     return tail < Math.min(L / 2, 18) ? { act: 'trim', sX } : { act: 'stay' }; // only a short overshoot is trimmed
   };
   let pA = plan(cA, best.sa, best.X), pB = plan(cB, best.sb, best.X);
+  // Intersect, lines crossing (or one meeting the other partway): each is cut there, so the crossing is a node
+  if (!corner && A.type === 'line' && B.type === 'line' && (pA.act === 'stay' || pB.act === 'stay')) {
+    const X = best.X;
+    const reach = (e, c, atStart, p) => (p.act === 'extend' || p.act === 'trim' ? (() => { const n = { ...e, pts: e.pts.map((q) => q.slice()) }; moveEndTo(n, atStart, X); return [n]; })() : p.act === 'stay' ? splitLineAt(e, X) : [e]);
+    const outA = reach(A, cA, best.sa, pA), outB = reach(B, cB, best.sb, pB);
+    if (outA && outB) {
+      commit([...doc.elements.filter((e) => e.id !== A.id && e.id !== B.id), ...outA, ...outB]);
+      selection.clear(); renderOptions();
+      toast('Intersected: they now meet at a node');
+      return;
+    }
+  }
   if (pA.act === 'stay' && pB.act === 'stay') { toast(corner ? 'These cross near the middle of both: use Trim to remove the parts you don\'t want' : 'These cross partway along both: tap Corner to clip them into an L'); return; }
   if (pA.act === 'none' && pB.act === 'none') { toast('Already joined'); return; }
   // A piece that runs into the side of the other (a T) meets it at its face, if it's a line meeting a wall.
@@ -3655,6 +3785,17 @@ function intersectSelection(corner) {
   commit(els);
   renderOptions();
   toast(tee ? 'Joined at a T' : 'Joined at a corner');
+}
+
+// A line cut in two where it passes X (both pieces keep its weight and style).
+function splitLineAt(e, X) {
+  const c = e.pts.map((p) => [p[0], p[1]]), cum = cumLengths(c), L = cum[cum.length - 1];
+  const sX = arcPosition(c, cum, X).s;
+  if (sX < 0.05 || sX > L - 0.05) return [e];
+  const a = subPolyline(c, cum, 0, sX), b = subPolyline(c, cum, sX, L);
+  a[a.length - 1] = [X[0], X[1]]; b[0] = [X[0], X[1]];
+  const base = { ...e }; delete base.skel;
+  return [{ ...base, pts: a, arrowEnd: false }, { ...base, id: uid(), pts: b, arrowStart: false }];
 }
 
 // Radius: rounds the corner where two straight walls (or two straight lines) meet, with an arc of the
@@ -4917,6 +5058,9 @@ window.addEventListener('keydown', (e) => {
   if (!mod && k === 'q') { e.preventDefault(); if (!freeHeld) { freeHeld = true; snapCtxCache = null; showFreeBadge(true); } return; }
   // arrows: nudge what's selected 1" (Shift: 1'-0", Option: 1/2"), or by a distance typed first
   const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  // a length typed right after drawing goes into the length box
+  if (lenEdit && !mod && /^[0-9.'"\/ -]$/.test(e.key) && document.activeElement !== lenInput) { e.preventDefault(); lenInput.value = e.key; lenInput.focus(); return; }
+  if (lenEdit && !mod && e.key === 'Escape') { closeLenBox(); return; }
   const selecting = prefs.tool === 'select' && selection.size;
   if (arrow && !mod && selecting) {
     e.preventDefault();
@@ -5009,6 +5153,7 @@ function nudgeSelection(dx, dy) {
 
 // ---------- toolbar ----------
 function setTool(t) {
+  if (lenEdit) closeLenBox();
   prefs.tool = t; savePrefs();
   texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
   if (t !== 'export') { viewPick = null; curViewId = null; }
@@ -5596,9 +5741,9 @@ function renderFloatBar() {
   };
   add(selectMore ? '✓ Selecting more' : '+ Select more', () => { selectMore = !selectMore; renderOptions(); }, selectMore);
   if (sel.length === 2 && lw.length === 2 && lw.every((e) => !isClosed(e.pts))) {
-    add('Corner', () => { selectMore = false; intersectSelection(true); });
     add('Intersect', () => { selectMore = false; intersectSelection(false); });
-    if (lw[0].type === lw[1].type) add('Radius…', () => { selectMore = false; radiusSelection(); });
+    add('Corner: square', () => { selectMore = false; intersectSelection(true); });
+    if (lw[0].type === lw[1].type) add('Corner: radius…', () => { selectMore = false; radiusSelection(); });
   }
   if (lw.length) add('Clean up joints', () => { selectMore = false; cleanupJoints(); renderOptions(); });
   floatBar.hidden = false;
@@ -5711,7 +5856,8 @@ function renderOptionsBar() {
   switch (prefs.tool) {
     case 'line':
       toolPopButton('line', box);
-      label('Draw with the Pencil');
+      seg([['straight', 'Straight'], ['curve', 'Curve']], () => prefs.lineKind, (v) => { prefs.lineKind = v; savePrefs(); renderOptions(); });
+      label(prefs.lineKind === 'curve' ? 'Draw a curve with the Pencil' : 'Draw with the Pencil: lines follow the grids (Q: any angle)');
       break;
     case 'text':
       label('Tap where a note goes (or tap a note to edit it). Type, or write with the Pencil.');
@@ -5979,7 +6125,8 @@ function renderOptionsBar() {
       break;
     case 'wall':
       toolPopButton('wall', box);
-      label('Draw with the Pencil');
+      seg([['straight', 'Straight'], ['curve', 'Curve']], () => prefs.lineKind, (v) => { prefs.lineKind = v; savePrefs(); renderOptions(); });
+      label(prefs.lineKind === 'curve' ? 'Draw a curved wall with the Pencil' : 'Draw with the Pencil: walls follow the grids (Q: any angle)');
       break;
     case 'opening':
       label('Draw a short cut across a wall at each side of the opening, then choose door, window or opening');
@@ -6343,7 +6490,30 @@ $('#btn-grid').addEventListener('click', (e) => { e.stopPropagation(); const sho
 gridPanel.addEventListener('pointerdown', (e) => e.stopPropagation());
 bindSeg($('#roof-outline'), () => (prefs.hideRoofOutline ? 'hide' : 'show'), (v) => { prefs.hideRoofOutline = v === 'hide'; savePrefs(); requestRender(); });
 bindSeg($('#text-upright'), () => (prefs.textUpright === false ? 'off' : 'on'), (v) => { prefs.textUpright = v === 'on'; savePrefs(); });
-$('#btn-style').addEventListener('click', (e) => { e.stopPropagation(); const show = stylePanel.hidden; closePopovers(); stylePanel.hidden = !show; });
+$('#btn-style').addEventListener('click', (e) => {
+  e.stopPropagation(); const show = stylePanel.hidden; closePopovers(); stylePanel.hidden = !show;
+  const old = !!doc && doc.elements.some((x) => x.sketch);
+  $('#btn-cleanup-drawing').hidden = !old; $('#cleanup-hint').hidden = !old;
+});
+// Clean up drawing: lines and walls from the old Sketch look become clean, straight ones
+// (their snapped skeleton where they kept one; otherwise the stroke is straightened again).
+$('#btn-cleanup-drawing').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!doc) return;
+  const bare = { ...buildSnapCtx(), endpoints: [], faceCorners: [], faces: [], lines: [], walls: [], endDirs: new Map(), snapInc: 0 };
+  let n = 0;
+  const els = doc.elements.map((x) => {
+    if (!x.sketch || !x.pts) return x;
+    let pts = x.skel ? x.skel.map((p) => [p[0], p[1]]) : null;
+    if (!pts) { const r = interpretStroke(x.pts, 'strict', bare); pts = r ? r.pts.map((p) => [p[0], p[1]]) : x.pts.map((p) => [p[0], p[1]]); }
+    n++;
+    const y = { ...x, pts, sketch: false }; delete y.skel; return y;
+  });
+  if (!n) { toast('Nothing in the old Sketch look'); return; }
+  commit(els);
+  stylePanel.hidden = true;
+  toast(`${n} sketched line${n > 1 ? 's and walls' : ' or wall'} cleaned up (Undo to go back)`, 4000);
+});
 stylePanel.addEventListener('pointerdown', (e) => e.stopPropagation());
 movePanel.addEventListener('pointerdown', (e) => e.stopPropagation());
 // Move the selection an exact distance (in 1/2" steps) along the grid lines: a distance,

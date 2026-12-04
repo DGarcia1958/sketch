@@ -147,18 +147,14 @@
   <!-- Drawing style popover -->
   <div id="style-panel" class="popover" hidden>
     <h3>Drawing style</h3>
-    <label>Lines
-      <div class="seg" data-pref="mode">
-        <button data-v="straight">Straight</button><button data-v="sketch">Sketch</button>
-      </div>
-    </label>
-    <p class="hint">Straight: strokes become clean lines and snap. Sketch: they keep a little of your hand's wobble.</p>
     <label>Look
       <div class="seg" data-pref="style">
-        <button data-v="pencil">Pencil</button><button data-v="cad">CAD</button>
+        <button data-v="pencil">Pencil</button><button data-v="cad">Pen</button>
       </div>
     </label>
-    <p class="hint">Pencil: bolder walls with a graphite grain. CAD: even, crisp lines.</p>
+    <p class="hint">Pencil: bolder walls with a graphite grain. Pen: even, crisp lines.</p>
+    <button class="btn" id="btn-cleanup-drawing" hidden>Clean up drawing</button>
+    <p class="hint" id="cleanup-hint" hidden>Turns lines and walls drawn in the old Sketch look into clean straight lines.</p>
     <label>Corners
       <div class="seg" data-pref="joints">
         <button data-v="precise">Precise</button><button data-v="overshoot">Overshoot</button>

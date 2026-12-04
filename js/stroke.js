@@ -33,6 +33,12 @@ export function snapPoint(p, ctx, { grid = true, allowPaths = true, exclude = nu
     if (d < R && (!best || d < best.d)) best = { point: [e[0], e[1]], d, kind: 'endpoint', ref: e };
   }
   if (best) return best;
+  // 1. ... and the middles of straight runs
+  for (const e of ctx.midpoints || []) {
+    const d = dist(p, e);
+    if (d < R && (!best || d < best.d)) best = { point: [e[0], e[1]], d, kind: 'endpoint', ref: e, mid: true };
+  }
+  if (best) return best;
   // 1a. Lines: visible wall corners (face corners, where walls meet, jambs).
   if (ctx.faceCorners) {
     for (const e of ctx.faceCorners) {
@@ -148,7 +154,7 @@ export function interpretStroke(raw, mode, ctx) {
   const loopShape = isLoop(raw, F(ctx).snapPx / ctx.scale) && (fitsRound(raw, ctx));
   if (loopShape) ctx = { ...ctx, endDirs: null };
   else if (!continuesFrom(raw, ctx) && continuesFrom(raw.slice().reverse(), ctx)) { raw = raw.slice().reverse(); reversed = true; }
-  const res = mode === 'sketch' ? interpretSketch(raw, ctx) : interpretStraight(raw, ctx);
+  const res = mode === 'curve' ? interpretCurve(raw, ctx) : mode === 'sketch' ? interpretSketch(raw, ctx) : interpretStraight(raw, ctx, 0, mode === 'strict');
   if (res && reversed) { res.pts.reverse(); if (res.skel) res.skel.reverse(); res.reversed = true; }
   return res;
 }
@@ -217,6 +223,44 @@ function trimHooks(raw, px, ctx) {
 
 // Sketch mode: the same clean, snapped skeleton as Straight mode, with some of
 // your hand's wobble laid back along each straight run (Waviness setting).
+// Curve mode: the stroke becomes a smooth flowing curve (no straightening, no grid);
+// its ends still land on existing ends and lines so it joins up.
+function interpretCurve(raw, ctx) {
+  const px = 1 / ctx.scale;
+  const R = F(ctx).snapPx * px;
+  const loop = isLoop(raw, R) && dist(raw[0], raw[raw.length - 1]) < R * 2;
+  let pts = resample(raw.map((p) => [p[0], p[1]]), 2 * px);
+  if (pts.length < 3) return null;
+  const half = 14 * px;
+  pts = smoothPts(pts, half, loop);
+  pts = smoothPts(pts, half * 0.6, loop);
+  if (loop) {
+    pts[pts.length - 1] = pts[0].slice();
+  } else {
+    const a = snapPoint(raw[0], ctx, { grid: false }), b = snapPoint(raw[raw.length - 1], ctx, { grid: false });
+    pts = reshape(pts, a.point, b.point);
+  }
+  // fewer points, still smooth on screen
+  const keep = rdpIndices(pts, 0.35 * px);
+  pts = keep.map((i) => [pts[i][0], pts[i][1]]);
+  if (pts.length < 2 || polylineLength(pts) < 6 * px) return null;
+  return { pts, closed: loop, sketch: false, curve: true };
+}
+
+// Straight mode: the nearest drawing direction (either grid's axes and their 45°s), always.
+// With angle snapping off (Q held) there is none, and the drawn angle stays.
+function strictAngle(dir, ctx) {
+  if (!F(ctx).angleTol) return null;
+  const a = Math.atan2(dir[1], dir[0]);
+  let best = null;
+  for (const g of ctx.angleGrids || ctx.grids) for (let k = 0; k < 8; k++) {
+    const cand = g.angle + (k * Math.PI) / 4;
+    const diff = Math.abs(Math.atan2(Math.sin(a - cand), Math.cos(a - cand)));
+    if (!best || diff < best.diff) best = { angle: cand, diff };
+  }
+  return best ? [Math.cos(best.angle), Math.sin(best.angle)] : null;
+}
+
 function interpretSketch(raw, ctx) {
   const res = interpretStraight(raw, ctx, Math.max(0, F(ctx).waviness) / 100);
   if (!res) return null;
@@ -582,12 +626,28 @@ function splitGentleCorners(raw, cuts, px, ctx) {
 
 // Distance of point P from the line through O in direction d (unit).
 const offLine = (P, O, d) => Math.abs((P[0] - O[0]) * d[1] - (P[1] - O[1]) * d[0]);
-function interpretStraight(raw, ctx, wavy = 0) {
+const pickAngle = (d, ctx) => (ctx.strictAngle ? ctx.strictAngle(d) : snapAngle(d, ctx));
+function interpretStraight(raw, ctx, wavy = 0, strict = false) {
   const px = 1 / ctx.scale;
   // Carrying on from an existing end is never a free-standing circle or oval.
-  const circle = !continuesFrom(raw, ctx) && (tryCircle(raw, ctx, true) || tryEllipse(raw, ctx, true));
+  const circle = !strict && !continuesFrom(raw, ctx) && (tryCircle(raw, ctx, true) || tryEllipse(raw, ctx, true));
   if (circle) return { pts: circle.map((p) => [p[0], p[1]]), closed: true, sketch: false };
-  const cuts = splitGentleCorners(raw, findCorners(raw, px, ctx), px, ctx);
+  let cuts = splitGentleCorners(raw, findCorners(raw, px, ctx), px, ctx);
+  if (strict) {
+    // nothing curves: a bent piece breaks into straight runs where it turns
+    const out = [cuts[0]];
+    for (let k = 1; k < cuts.length; k++) {
+      const i0 = cuts[k - 1], i1 = cuts[k], chord = dist(raw[i0], raw[i1]);
+      if (i1 - i0 > 4) {
+        const idx = rdpIndices(raw.slice(i0, i1 + 1), Math.max(8 * px, 0.06 * chord));
+        for (let j = 1; j < idx.length - 1; j++) out.push(idx[j] + i0);
+      }
+      out.push(i1);
+    }
+    cuts = out;
+    const snapA = (d) => strictAngle(d, ctx);
+    ctx = { ...ctx, strictAngle: snapA };
+  }
 
   // Points snap to the grid the stroke is actually following (base or rotated).
   ctx = withPreferredGrid(raw, ctx);
@@ -613,7 +673,7 @@ function interpretStraight(raw, ctx, wavy = 0) {
     let maxDev = 0;
     for (const p of piece) maxDev = Math.max(maxDev, closestOnSegment(p, a, b).d);
     const isLast = k === nPieces - 1;
-    const straight = maxDev <= Math.max(5 * px, (F(ctx).straightPct / 100) * chord);
+    const straight = strict || maxDev <= Math.max(5 * px, (F(ctx).straightPct / 100) * chord);
 
     const along = k === 0 && tan ? tan : null;
     if (straight) {
@@ -621,7 +681,7 @@ function interpretStraight(raw, ctx, wavy = 0) {
       const endSnap = isLast ? snapPoint(b, ctx, { grid: false }) : null;
       const vb = norm(sub(b, cur));
       const inLine = along && vb[0] * along[0] + vb[1] * along[1] > Math.cos((15 * Math.PI) / 180);
-      const dirHere = inLine ? along : snapAngle(sub(b, cur), ctx);
+      const dirHere = inLine ? along : pickAngle(sub(b, cur), ctx);
       if (endSnap && endSnap.path && dirHere) {
         // Keep the snapped angle and stop exactly where it meets the wall/line.
         end = rayHit(cur, dirHere, endSnap.path) || endSnap.point;
@@ -630,7 +690,7 @@ function interpretStraight(raw, ctx, wavy = 0) {
         end = endSnap.point;
       } else {
         const v = sub(b, cur);
-        const dirSnap = inLine ? along : snapAngle(v, ctx);
+        const dirSnap = inLine ? along : pickAngle(v, ctx);
         if (dirSnap) {
           let L = len(v) * Math.abs(Math.cos(Math.atan2(v[1], v[0]) - Math.atan2(dirSnap[1], dirSnap[0])));
           if (ctx.snapInc > 0) L = Math.max(ctx.snapInc, Math.round(L / ctx.snapInc) * ctx.snapInc);
@@ -658,7 +718,7 @@ function interpretStraight(raw, ctx, wavy = 0) {
   if (n >= 3 && dist(cur, start) < Math.max(R * 2, (ctx.snapInc || 0) * 1.5)) {
     const last = segs[n - 1], prev = segs[n - 2];
     if (last.line && prev.line) {
-      const dl = snapAngle(sub(last.piece[last.piece.length - 1], last.piece[0]), ctx);
+      const dl = pickAngle(sub(last.piece[last.piece.length - 1], last.piece[0]), ctx);
       const dp = norm(sub(prev.B, prev.A));
       if (dl) {
         const den = dp[0] * dl[1] - dp[1] * dl[0];
@@ -673,6 +733,13 @@ function interpretStraight(raw, ctx, wavy = 0) {
     }
   }
 
+  // (straight mode: runs that ended up heading the same way are one run)
+  if (strict) for (let i = segs.length - 1; i > 0; i--) {
+    const a = segs[i - 1], b = segs[i];
+    if (!a.line || !b.line) continue;
+    const u = norm(sub(a.B, a.A)), v = norm(sub(b.B, b.A));
+    if (Math.abs(u[0] * v[1] - u[1] * v[0]) < 1e-6 && u[0] * v[0] + u[1] * v[1] > 0) { a.B = b.B; a.piece = [...a.piece, ...b.piece]; segs.splice(i, 1); }
+  }
   // 3. Lay down the points, adding Sketch-mode waviness along straight runs.
   //    The clean skeleton is kept too, so the intended line is never lost.
   const out = [[start[0], start[1]]];
