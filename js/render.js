@@ -567,6 +567,11 @@ export function drawElements(ctx, elements, opts) {
       if (opts.dimmed?.has(f.id)) { ctx.beginPath(); ctx.moveTo(f.pts[0][0], f.pts[0][1]); for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i][0], f.pts[i][1]); ctx.closePath(); ctx.fillStyle = 'rgba(255,120,120,0.35)'; ctx.fill(); }
       continue;
     }
+    // see-through (a reference elevation lies under it): its texture faint, nothing hidden beneath
+    if (opts.seeThrough && opts.seeThrough.has(f.id)) {
+      if (f.texture && f.texture !== 'none') { ctx.save(); ctx.globalAlpha = 0.3; drawTexture(ctx, f, s, ink); ctx.restore(); }
+      continue;
+    }
     if (glass.length) { ctx.save(); clipGlass(); }
     ctx.beginPath();
     for (const ring of [f.pts, ...(f.holes || [])]) {

@@ -325,10 +325,14 @@ function render() {
       ctx.restore();
     }
   }
-  if (!exporting && prefs.refUnder) drawRefElevations(els);
+  const refTop = !!prefs.refOnTop || !!refCopy; // (picking lines to copy: the orange comes to the top)
+  if (!exporting && !refTop) drawRefElevations(els);
   setPlanDatum(mainLevel());
   setRoofWalls(planWalls());
+  // with a reference underneath, the stucco (and other fills) over it are see-through on screen
+  const seeThrough = !exporting && !refTop && prefs.showRefs !== false ? fillsOverRefs(els) : null;
   drawElements(ctx, els, {
+    seeThrough,
     scale: exporting ? 96 / (lineFactor(pL.R, prefs.export.lines) * pL.R) : v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, dimmed: erasing,
     hideSpots: prefs.showSpots === false && !groundPick,
     hideSlopes: prefs.showSlopes === false,
@@ -357,7 +361,7 @@ function render() {
     ctx.restore();
   }
   // a reference elevation on top (thin, so where nothing changed it sits inside the lines; never printed)
-  if (!exporting && !prefs.refUnder) drawRefElevations(els, true);
+  if (!exporting && refTop) drawRefElevations(els, true);
   drawSelection(els);
   // a roof's corner that turns inward (while one is dragged there, and for a while after)
   if (roofBad && (roofBad.live || performance.now() < roofBad.until)) {
@@ -4349,6 +4353,15 @@ function detachElevation(e) {
 const REF_INK = '#ff9a3c';
 let refCopy = null; // { picked: Set of `${refId}|${lineKey}` } while picking lines to copy
 const refsOf = (els) => els.filter((e) => e.type === 'elev' && e.ref);
+// The fills lying over a reference elevation (their ids), or null
+function fillsOverRefs(els) {
+  const refs = refsOf(els);
+  if (!refs.length) return null;
+  const boxes = refs.map((r) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const l of elevView(r).lines) for (const q of l.pts) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); } return [x0, y0, x1, y1]; });
+  const out = new Set();
+  for (const f of els) if (f.type === 'fill' && f.pts && f.pts.some((q) => boxes.some((b) => q[0] >= b[0] && q[0] <= b[2] && q[1] >= b[1] && q[1] <= b[3]))) out.add(f.id);
+  return out.size ? out : null;
+}
 function drawRefElevations(els, over = false) {
   const refs = refsOf(els);
   if (!refs.length || (prefs.showRefs === false && !refCopy)) return;
@@ -5974,7 +5987,7 @@ function renderOptionsBar() {
       }
       if (!sel.length && doc && refsOf(doc.elements).length) {
         const refs = refsOf(doc.elements);
-        button(prefs.showRefs === false ? 'Reference: hidden' : prefs.refUnder ? 'Reference: underneath' : 'Reference: on top', () => { if (prefs.showRefs === false) { prefs.showRefs = true; prefs.refUnder = false; } else if (!prefs.refUnder) prefs.refUnder = true; else { prefs.showRefs = false; prefs.refUnder = false; } savePrefs(); renderOptions(); requestRender(); });
+        button(prefs.showRefs === false ? 'Reference: hidden' : prefs.refOnTop ? 'Reference: on top' : 'Reference: underneath', () => { if (prefs.showRefs === false) { prefs.showRefs = true; prefs.refOnTop = false; } else if (!prefs.refOnTop) prefs.refOnTop = true; else { prefs.showRefs = false; prefs.refOnTop = false; } savePrefs(); renderOptions(); requestRender(); });
         button('Copy from reference…', () => { refCopy = { picked: new Set() }; selection.clear(); renderOptions(); requestRender(); });
         button('Move reference', () => { prefs.showRefs = true; savePrefs(); commit(doc.elements.map((x) => (x.type === 'elev' && x.ref ? { ...x, refLock: false } : x))); selection.clear(); selection.add(refs[0].id); renderOptions(); requestRender(); });
         button('Remove reference', () => { if (confirm(`Remove the reference elevation${refs.length > 1 ? 's' : ''}? (Your edited elevation stays as it is.)`)) { commit(doc.elements.filter((x) => !(x.type === 'elev' && x.ref))); renderOptions(); } }, 'danger');
