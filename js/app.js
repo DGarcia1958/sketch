@@ -4376,8 +4376,22 @@ function drawRefElevations(els, over = false) {
       ctx.setLineDash(l.dash ? [5 / s, 4 / s] : []);
       pathPolyline(ctx, l.pts, false); ctx.stroke();
     }
+    // its notes (levels, title): orange too, and picked as lines are
+    ctx.setLineDash([]);
+    for (const t of elevView(r).texts) {
+      const picked = refCopy && refCopy.picked.has(`${r.id}|t:${t.key}`);
+      ctx.globalAlpha = picked ? 1 : over ? 0.95 : refCopy ? 0.9 : 0.7;
+      ctx.lineWidth = (picked ? 1.8 : 1.1) / s;
+      drawTextEl(ctx, t, picked ? COLORS.select : REF_INK);
+    }
   }
   ctx.restore();
+}
+// Whether p is on a note (within its letters' box, a little round it)
+function onRefText(t, p, pad) {
+  const w = measureText(t.text || ' ', t.h).w, a = -(t.angle || 0), dx = p[0] - t.p[0], dy = p[1] - t.p[1];
+  const x = dx * Math.cos(a) - dy * Math.sin(a), y = dx * Math.sin(a) + dy * Math.cos(a);
+  return x >= -pad && x <= w + pad && y >= -pad && y <= t.h + pad;
 }
 // Moving a reference by (dx, dy): nudged so as many of its line ends as possible land on the
 // line ends of what's under it (within a few pixels), when at least three do.
@@ -4421,9 +4435,12 @@ function refPickEnd(d) {
   const boxed = (Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1])) * doc.view.scale > 8;
   if (boxed) {
     const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
-    for (const r of refs) for (const l of elevView(r).lines) if (l.pts.every((p) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1)) refCopy.picked.add(`${r.id}|${l.key}`);
+    const inBoxP = (p) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
+    for (const r of refs) for (const l of elevView(r).lines) if (l.pts.every(inBoxP)) refCopy.picked.add(`${r.id}|${l.key}`);
+    for (const r of refs) for (const t of elevView(r).texts) { const w = measureText(t.text || ' ', t.h).w, c = Math.cos(t.angle || 0), sn = Math.sin(t.angle || 0); if (inBoxP(t.p) && inBoxP([t.p[0] + w * c - t.h * sn, t.p[1] + w * sn + t.h * c])) refCopy.picked.add(`${r.id}|t:${t.key}`); }
   } else {
     let best = null, bd = 14 / doc.view.scale;
+    for (const r of refs) for (const t of elevView(r).texts) if (!best && onRefText(t, a, 4 / doc.view.scale)) { best = `${r.id}|t:${t.key}`; bd = 0; }
     for (const r of refs) for (const l of elevView(r).lines) { const q = closestOnPolyline(a, l.pts).d; if (q < bd) { bd = q; best = `${r.id}|${l.key}`; } }
     if (best) { if (refCopy.picked.has(best)) refCopy.picked.delete(best); else refCopy.picked.add(best); }
   }
@@ -4431,12 +4448,15 @@ function refPickEnd(d) {
 }
 function copyFromRef() {
   const add = [];
+  for (const r of refsOf(doc.elements)) for (const t of elevView(r).texts) {
+    if (refCopy.picked.has(`${r.id}|t:${t.key}`)) add.push({ id: uid(), type: 'text', p: t.p.slice(), text: t.text, h: t.h, bold: t.bold, angle: t.angle });
+  }
   for (const r of refsOf(doc.elements)) for (const l of elevView(r).lines) {
     if (!refCopy.picked.has(`${r.id}|${l.key}`)) continue;
     add.push({ id: uid(), type: 'line', pts: l.pts.map((p) => [p[0], p[1]]), weight: l.weight, ...(l.w != null ? { w: l.w } : {}), ...(l.faint ? { faint: true } : {}), ...(l.dash ? { dash: 'dashed' } : {}), ...(l.earth ? { earth: l.earth } : {}) }); // (a ground line keeps its earth below)
   }
   refCopy = null;
-  if (add.length) { commit([...doc.elements, ...add]); selection.clear(); add.forEach((x) => selection.add(x.id)); toast(`${add.length} line${add.length > 1 ? 's' : ''} copied into your elevation`); }
+  if (add.length) { commit([...doc.elements, ...add]); selection.clear(); add.forEach((x) => selection.add(x.id)); toast(`${add.length} item${add.length > 1 ? 's' : ''} copied into your elevation`); }
   renderOptions(); requestRender();
 }
 // A detached elevation, compared with its plan now: a reference made where it was detached.
