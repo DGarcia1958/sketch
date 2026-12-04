@@ -1672,7 +1672,7 @@ function finishStroke(raw) {
     const m = mullionFromStroke(doc.elements, result.pts); if (m) { addMullion(m); return; }
   }
   // shortest stroke kept: 14 px on screen, but never more than 1 1/2" (walls: their thickness)
-  const minLen = Math.max(Math.min(14 / doc.view.scale, 1.5), prefs.tool === 'wall' ? prefs.wallThick : 0);
+  const minLen = Math.max(Math.min(14 / doc.view.scale, 1), prefs.tool === 'wall' ? prefs.wallThick : 0);
   if (polylineLength(result.pts) < minLen) return; // an accidental touch, not a stroke
   // (a short stroke that snapped back onto itself: nothing to keep)
   {
