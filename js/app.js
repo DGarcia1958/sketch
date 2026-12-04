@@ -1712,9 +1712,24 @@ function finishStroke(raw) {
     if (pts === x.pts || pts.length === x.pts.length && pts.every((p, i) => p === x.pts[i])) return x;
     return x.skel ? { ...x, pts, skel: syncSkel(x.skel, pts) } : { ...x, pts };
   });
-  const m = mergeContinuation(el, others);
   // (the length box goes on the run the stroke ended with)
   const endP = result.reversed ? el.pts[0] : el.pts[el.pts.length - 1];
+  // A straight stroke that turns is cut at each turn, so a stray tail (or any leg) can be
+  // picked and deleted on its own: lines into one piece per run; a wall loses only a
+  // short tail at either end (its legs stay one wall, so its corners stay clean).
+  const pieces = splitAtTurns(el, result);
+  if (pieces.length > 1) {
+    let list = others;
+    for (const pc of pieces) {
+      const mm = pc === pieces[0] || pc === pieces[pieces.length - 1] ? mergeContinuation(pc, list) : null;
+      list = mm ? list.map((x) => (x.id === mm.merged.id ? mm.merged : mm.shift && x.type === 'opening' && x.wallId === mm.merged.id ? { ...x, s0: x.s0 + mm.shift, s1: x.s1 + mm.shift } : x)) : [...list, pc];
+    }
+    commit(list);
+    const last = list.find((x) => x.pts && !x.curve && (dist(x.pts[0], endP) < 0.01 || dist(x.pts[x.pts.length - 1], endP) < 0.01) && (x.type === el.type));
+    if (last && !result.closed) openLenBox(last.id, dist(last.pts[last.pts.length - 1], endP) < 0.01);
+    return;
+  }
+  const m = mergeContinuation(el, others);
   const boxOn = (x) => {
     if (result.closed || result.curve || !x || !x.pts) return;
     const n = x.pts.length;
@@ -1732,6 +1747,28 @@ function finishStroke(raw) {
   }
   commit([...others, el]);
   boxOn(el);
+}
+
+function splitAtTurns(el, result) {
+  if (result.closed || result.curve || !el.pts || el.pts.length < 3) return [el];
+  const P = el.pts.map((p) => [p[0], p[1]]), n = P.length;
+  const piece = (pts, first, last) => {
+    const x = { ...el, id: first ? el.id : uid(), pts };
+    if (el.type === 'line') { x.arrowStart = first && el.arrowStart; x.arrowEnd = last && el.arrowEnd; }
+    return x;
+  };
+  if (el.type === 'line') return P.slice(1).map((q, i) => piece([P[i], q], i === 0, i === n - 2));
+  // walls: a short end run (a tail) comes off as its own piece
+  const runL = (i) => dist(P[i], P[i + 1]);
+  const tail = (i, j) => runL(i) < Math.max(18, 0.25 * runL(j));
+  let a = 0, b = n - 1;
+  const out = [];
+  if (n >= 3 && tail(0, 1)) { out.push(piece([P[0], P[1]], true, false)); a = 1; }
+  const tailEnd = n - a >= 3 && tail(n - 2, n - 3);
+  if (tailEnd) b = n - 2;
+  out.push(piece(P.slice(a, b + 1), a === 0, !tailEnd));
+  if (tailEnd) out.push(piece([P[n - 2], P[n - 1]], false, true));
+  return out.length > 1 ? out : [el];
 }
 
 // How far an end may reach or trim to meet a wall: follows the Snap reach setting.
