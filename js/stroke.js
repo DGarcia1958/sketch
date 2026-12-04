@@ -694,8 +694,9 @@ function interpretStraight(raw, ctx, wavy = 0, strict = false) {
         const dirSnap = inLine ? along : pickAngle(v, ctx);
         if (dirSnap) {
           let L = len(v) * Math.abs(Math.cos(Math.atan2(v[1], v[0]) - Math.atan2(dirSnap[1], dirSnap[0])));
-          // (in grid steps; a run shorter than one step goes in whole inches, 1" at least)
-          if (ctx.snapInc > 0) L = L < ctx.snapInc ? Math.max(1, Math.round(L)) : Math.round(L / ctx.snapInc) * ctx.snapInc;
+          // (straight mode: whole inches, 1" at least; otherwise grid steps)
+          if (ctx.strictAngle) L = Math.max(1, Math.round(L));
+          else if (ctx.snapInc > 0) L = L < ctx.snapInc ? Math.max(1, Math.round(L)) : Math.round(L / ctx.snapInc) * ctx.snapInc;
           end = add(cur, mul(dirSnap, L));
         } else {
           end = snapPoint(b, ctx, { allowPaths: false, grid: !strict }).point;
