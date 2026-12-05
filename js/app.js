@@ -4626,6 +4626,7 @@ const sheetFloor = (s) => doc.floors.find((f) => f.id === (s.floor || doc.curFlo
 const sheetRoofView = (s) => (sheetFloor(s).roof ? 'roofplan' : s.roofView || 'outline');
 function switchFloor(id) {
   if (id === doc.curFloor) return;
+  prevFloor = { doc: doc.id, id: doc.curFloor };
   const keep = doc.elements.filter(isGlobal), mine = doc.elements.filter((e) => !isGlobal(e));
   const fe = { ...doc.floorEls, [doc.curFloor]: mine };
   doc.elements = [...(fe[id] || []), ...keep];
@@ -4644,7 +4645,25 @@ function siteOf(d) {
     patios: d.elements.filter((e) => e.type === 'patio'),
   };
 }
-function syncLevelsLabel() { if (doc) $('#levels-label').textContent = doc.floors.length > 1 ? curFloor().name : 'Levels'; }
+function syncLevelsLabel() {
+  if (!doc) return;
+  $('#levels-label').textContent = doc.floors.length > 1 ? curFloor().name : 'Levels';
+  const o = jumpFloor();
+  $('#btn-floorjump').hidden = !o;
+  if (o) $('#floorjump-label').textContent = o.name;
+}
+// The quick jump: the floor last worked on (in this drawing), or else the one below (or above)
+let prevFloor = null; // { doc: drawing id, id: floor id }
+function jumpFloor() {
+  if (!doc || doc.floors.length < 2) return null;
+  const others = doc.floors.filter((f) => f.id !== doc.curFloor);
+  const p = prevFloor && prevFloor.doc === doc.id && others.find((f) => f.id === prevFloor.id);
+  if (p) return p;
+  const me = curFloor().level || 0, real = others.filter((f) => !f.roof);
+  const below = real.filter((f) => (f.level || 0) < me).sort((a, b) => (b.level || 0) - (a.level || 0))[0];
+  return below || real.sort((a, b) => (a.level || 0) - (b.level || 0))[0] || others[0];
+}
+$('#btn-floorjump').addEventListener('click', () => { const o = jumpFloor(); if (o) switchFloor(o.id); });
 // Ground spot elevations and level zones: picking where they go
 let groundPick = false;
 const askDeckThick = (cur) => { const a = prompt('Deck assembly thickness: decking, joists and beam (top of the deck to the bottom of its framing)', formatInches(cur)); if (a == null) return null; const n = parseLength(a); if (!(n > 0)) { toast('Type a thickness like 12" or 1\'-2"'); return null; } prefs.deckThick = n; savePrefs(); return n; };
@@ -5212,6 +5231,34 @@ function turnElement(e, f) {
   return prefs.textUpright !== false ? uprightText(t) : t;
 }
 
+// Copy and Paste (kept while the app is open, across floors and drawings). A paste lands in the
+// same spot in plan, so things copied on one floor sit right over the originals on another;
+// pasted where the originals still are, it's set off like Duplicate so it can be seen.
+let clip = null; // { els, ids }
+function copySelection() {
+  if (!selection.size) return;
+  const copying = withAttachedDims(doc.elements);
+  const els = doc.elements.filter((x) => copying.has(x.id) || (x.type === 'opening' && copying.has(x.wallId)));
+  clip = { els: JSON.parse(JSON.stringify(els)), ids: els.map((e) => e.id) };
+  const n = els.filter((e) => e.type !== 'opening').length;
+  toast(`Copied ${n} item${n === 1 ? '' : 's'}. Paste on any floor, in the same spot`);
+  renderOptions();
+}
+function pasteClip() {
+  if (!clip || !doc) return;
+  const here = new Set(doc.elements.map((e) => e.id));
+  const off = clip.ids.some((id) => here.has(id)) ? Math.max(doc.grid.snap || 0, 24) : 0;
+  const copies = cloneElements(clip.els.filter((e) => e.type !== 'opening'), clip.els, translateFn(off, off));
+  if (!copies.length) return;
+  if (prefs.tool !== 'select') setTool('select');
+  commit([...doc.elements, ...copies]);
+  selection.clear();
+  copies.forEach((c) => selection.add(c.id));
+  renderOptions(); requestRender();
+  const n = copies.filter((e) => e.type !== 'opening').length;
+  toast(`Pasted ${n} item${n === 1 ? '' : 's'}${off ? ' (set off from the originals)' : ' in the same spot'}`);
+}
+
 function deleteSelection() {
   if (!selection.size) return;
   commit(doc.elements.filter((e) => !selection.has(e.id) && !(e.elevOf && selection.has(e.elevOf))));
@@ -5219,14 +5266,13 @@ function deleteSelection() {
   renderOptions();
 }
 
-function duplicateSelection() {
-  const off = Math.max(doc.grid.snap || 0, 24);
-  const f = translateFn(off, off);
+// Copies of elements, moved by f, with new ids (groups, openings and window glass kept together).
+// src: the elements to copy; all: where their walls' openings are found.
+function cloneElements(src, all, f) {
   const idMap = new Map();
   const copies = [];
-  const copying = withAttachedDims(doc.elements);
   const groupMap = new Map();
-  for (const e of doc.elements.filter((x) => copying.has(x.id))) {
+  for (const e of src) {
     if (e.type === 'opening') continue;
     const c = { ...transformElement(e, f), id: uid() };
     if (e.group) { if (!groupMap.has(e.group)) groupMap.set(e.group, uid()); c.group = groupMap.get(e.group); }
@@ -5234,11 +5280,17 @@ function duplicateSelection() {
     copies.push(c);
   }
   // Openings come along with their walls.
-  for (const e of doc.elements) {
+  for (const e of all) {
     if (e.type === 'opening' && idMap.has(e.wallId)) copies.push({ ...e, id: uid(), wallId: idMap.get(e.wallId) });
   }
   // a copied window's glass belongs to the copied frame
   for (const c of copies) if (c.paneOf) c.paneOf = idMap.get(c.paneOf) || c.paneOf;
+  return copies;
+}
+function duplicateSelection() {
+  const off = Math.max(doc.grid.snap || 0, 24);
+  const copying = withAttachedDims(doc.elements);
+  const copies = cloneElements(doc.elements.filter((x) => copying.has(x.id)), doc.elements, translateFn(off, off));
   commit([...doc.elements, ...copies]);
   selection.clear();
   copies.forEach((c) => selection.add(c.id));
@@ -5582,6 +5634,8 @@ window.addEventListener('keydown', (e) => {
   if (!mod && moveEntry && e.key === 'Escape') { setMoveEntry(''); return; }
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && k === 'd') { e.preventDefault(); duplicateSelection(); }
+  else if (mod && k === 'c' && selection.size) { e.preventDefault(); copySelection(); }
+  else if (mod && k === 'v' && clip) { e.preventDefault(); pasteClip(); }
   else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) (prefs.tool === 'fill' ? deleteFillSelection() : deleteSelection());
   else if (!mod && e.key === 'Escape') { selection.clear(); pendingCut = null; dimChain = []; dimEdit = null; pendingDoor = null; flPick = false; $('#banner').hidden = true; hideChooser(); renderOptions(); requestRender(); }
   else if (!mod && { v: 1, s: 1, l: 1, w: 1, r: 1, t: 1, x: 1, u: 1, a: 1, d: 1, o: 1, f: 1, e: 1, k: 1, c: 1 }[k]) { if (k === 'r' && (prefs.tool === 'line' || prefs.tool === 'wall')) { prefs.rectKind = prefs.tool; savePrefs(); } setTool({ v: 'select', s: 'stretch', l: 'line', w: 'wall', r: 'rect', t: 'trim', x: 'text', u: 'furn', a: 'area', d: 'dim', o: 'opening', f: 'fill', e: 'erase', k: 'roof', c: 'ceiling' }[k]); }
@@ -6747,6 +6801,7 @@ function renderOptionsBar() {
       }
       if (!sel.length) {
         selectMore = false;
+        if (clip) button(`Paste (${clip.els.filter((e) => e.type !== 'opening').length})`, pasteClip, 'primary');
         seg([['box', 'Box'], ['lasso', 'Lasso']], () => (prefs.lasso ? 'lasso' : 'box'), (v) => { prefs.lasso = v === 'lasso'; savePrefs(); renderOptions(); });
         button('Clean up joints', cleanupJoints);
         if (doc && doc.elements.some((e) => e.type === 'wall')) {
@@ -6903,6 +6958,7 @@ function renderOptionsBar() {
       button('Move…', openMovePanel);
       if (!(types.size === 1 && types.has('opening'))) {
         button('Duplicate', duplicateSelection);
+        button('Copy', copySelection);
         if (sel.some((e) => (e.type === 'wall' || e.type === 'line') && segmentCount(e) > 1)) button('Separate', separateSelection);
         const groups = new Set(sel.map((e) => e.group).filter(Boolean));
         if (sel.length > 1 && !(groups.size === 1 && sel.every((e) => e.group))) button('Group', groupSelection);
