@@ -40,6 +40,7 @@ export const CATALOG = [
     { kind: 'tub', name: 'Tub', w: 60, d: 30 },
     { kind: 'shower', name: 'Shower', w: 36, d: 36 },
     { kind: 'showerneo', name: 'Corner shower (neo-angle)', w: 38, d: 38 },
+    { kind: 'showerdoor', name: 'Shower 30" × 48" (door at one end)', w: 48, d: 30 },
   ] },
   { group: 'Outdoor', items: [
     { kind: 'tree', name: 'Tree', w: 120, d: 120 },
@@ -358,6 +359,20 @@ export function drawPiece(ctx, kind, w, d) {
       ctx.moveTo(x0, y0); ctx.lineTo(x0 + w, y0 + d); ctx.moveTo(x0 + w, y0); ctx.lineTo(x0, y0 + d);
       ellipse(ctx, 0, 0, 2, 2);
       break;
+    case 'showerdoor': {
+      // alcove shower: walls at the back and both ends; glass along the long front, its door at
+      // the right-hand end, hinged at the corner and swinging out (Mirror in place to hinge it left)
+      const x1 = x0 + w, y1 = y0 + d, dw = Math.min(24, w * 0.5), g = 1.5;
+      rr(ctx, x0, y0, w, d, 1);
+      fine(ctx, () => {
+        ctx.moveTo(x0, y1 - g); ctx.lineTo(x1 - dw, y1 - g); // fixed glass
+        const H = [x1, y1 - g], O = [x1, y1 - g + dw]; // the door, open 90 degrees outward
+        ctx.moveTo(...H); ctx.lineTo(...O);
+        ctx.moveTo(...O); ctx.arc(H[0], H[1], dw, Math.PI / 2, Math.PI, false);
+        ellipse(ctx, x0 + w * 0.3, y0 + d / 2, 2, 2); // drain
+      });
+      break;
+    }
     case 'showerneo': {
       // neo-angle corner shower: walls at the back and left; glass returns on the other two
       // sides and a short diagonal front across the open corner, all door, swinging out
