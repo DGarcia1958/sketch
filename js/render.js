@@ -1254,7 +1254,7 @@ export function drawStairs(ctx, elements, s, inkFor, az = s) {
     if (brk == null) risers();
     else {
       ctx.save(); side(true); risers(); ctx.restore();
-      ctx.save(); side(false); ctx.setLineDash([4 / s, 3 / s]); risers(); ctx.restore();
+      ctx.save(); side(false); ctx.lineWidth = 0.6 / s; ctx.setLineDash([4 / s, 3 / s]); risers(); ctx.restore(); // (finer: above the cut)
       // the break line, with its little zigzag (carried on across the walls beside it, where asked)
       const m = brk, z = Math.min(3, hw * 0.12), k = sl / hw, xl = -hw - (el.brkL ? stairReach(elements, el, -1) : 0), xr = hw + (el.brkR ? stairReach(elements, el, 1) : 0);
       ctx.beginPath(); ctx.moveTo(m + k * xl, xl);
