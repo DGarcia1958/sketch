@@ -327,7 +327,7 @@ function render() {
     for (const f of doc.floors) {
       const fe = f.id !== doc.curFloor && !f.roof && doc.floorEls[f.id];
       if (!fe || !fe.length) continue;
-      ctx.save(); ctx.globalAlpha = (f.level || 0) < me ? 0.3 : 0.16;
+      ctx.save(); ctx.globalAlpha = (f.level || 0) < me ? 0.5 : 0.22;
       drawElements(ctx, fe, { scale: v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, wallWeight: prefs.wallWeight, live: true });
       ctx.restore();
     }
