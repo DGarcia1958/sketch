@@ -1148,12 +1148,13 @@ function drawOpenings(ctx, elements, byId, s, inkFor, wallLw = 2.4 / s) {
 
 // A stair on its own floor: its sides, a line at each riser, the UP arrow and a break line about 4'
 // up; past the break (above the plan's cut) the risers are dashed.
-// Its arrow, drawn as on a hand-drafted plan: a short heavy slash at the riser it starts from, the
-// word on the line just past it, then the line on to an open arrowhead (the dimensions' own).
+// Its arrow, drawn as on a hand-drafted plan: the word just outside the riser it starts from, on the
+// line's axis; the line from just short of the riser (a short heavy slash where it crosses it) on to
+// an open arrowhead (the dimensions' own).
 // (local stair coordinates: from/end along the run, dir +1 up the stair, -1 down it)
 function stairArrow(ctx, el, g, from, dir, end, word, s, az) {
   const h = Math.min(5, g.hw * 0.3), m = measureText(word, h);
-  const t0 = from + dir * 3, t1 = t0 + dir * m.w;
+  const t1 = from - dir * 2.5, t0 = t1 - dir * m.w; // (t0: where the word begins, t1: where it ends)
   ctx.save();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   // the slash at the riser
@@ -1161,10 +1162,8 @@ function stairArrow(ctx, el, g, from, dir, end, word, s, az) {
   ctx.beginPath(); ctx.moveTo(from - 0.9, 0.9); ctx.lineTo(from + 0.9, -0.9); ctx.stroke();
   // the line, clear of the word
   ctx.lineWidth = (LINE_WEIGHTS.fine || 1) / s;
-  ctx.beginPath(); ctx.moveTo(from, 0); ctx.lineTo(t0 - dir * 1.5, 0);
-  if ((end - (t1 + dir * 1.5)) * dir > 0) { ctx.moveTo(t1 + dir * 1.5, 0); ctx.lineTo(end, 0); }
-  ctx.stroke();
-  if ((end - (t1 + dir * 1.5)) * dir > 7.5 / az) { ctx.lineWidth = 1.8 / s; openArrow(ctx, [end, 0], [dir, 0], 7.5 / az); }
+  ctx.beginPath(); ctx.moveTo(from - dir * 1.5, 0); ctx.lineTo(end, 0); ctx.stroke();
+  if ((end - from) * dir > 7.5 / az) { ctx.lineWidth = 1.8 / s; openArrow(ctx, [end, 0], [dir, 0], 7.5 / az); }
   // the word, centred on the line and kept the right way up
   ctx.save();
   ctx.translate((t0 + t1) / 2, 0);
