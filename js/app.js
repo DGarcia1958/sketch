@@ -1574,7 +1574,7 @@ function onPointerMove(e) {
   }
   {
     const d = moveDeltaNow(), [x, y] = localXY(e);
-    moveReadout = d ? { d, at: [x, y] } : drag && (drag.kind === 'wallTop' || drag.kind === 'mull' || drag.kind === 'fsize') ? moveReadout : null;
+    moveReadout = d ? { d, at: [x, y] } : drag && (drag.kind === 'wallTop' || drag.kind === 'mull' || drag.kind === 'fsize' || drag.kind === 'repeat') ? moveReadout : null;
     if (live && (prefs.tool === 'line' || prefs.tool === 'wall')) liveLength([x, y]);
   }
   requestRender();
@@ -3551,6 +3551,7 @@ let selectMore = false; // Select tool: taps add to (or take away from) the sele
 let elevWallPick = null; // a wall picked on a selected elevation: { elevId, wallId }
 let elevOpPick = null;   // a window or door picked on one: { elevId, opId }
 function startSelectDrag(wp, sp) {
+  if (repeatPick) { drag = { kind: 'repeat', start: wp, sp0: sp }; return; }
   // On a selected elevation: tap a wall to pick it (its height can then be set), or drag its top
   if (refCopy) { drag = { kind: 'refPick', start: wp, cur: wp, sp0: sp }; return; }
   const selEl = selection.size === 1 ? doc.elements.find((x) => x.type === 'elev' && !x.ref && selection.has(x.id)) : null;
@@ -3643,6 +3644,15 @@ function startSelectDrag(wp, sp) {
 function moveSelectDrag(wp, sp) {
   if (!drag) return;
   const els = doc.elements;
+  if (drag.kind === 'repeat') {
+    const v = [wp[0] - drag.start[0], wp[1] - drag.start[1]];
+    if (Math.hypot(v[0], v[1]) * doc.view.scale < 10) { drag.dir = null; preview = null; moveReadout = null; requestRender(); return; }
+    let best = null, bd = -2;
+    for (const u of repeatDirs()) { const c = (u[0] * v[0] + u[1] * v[1]) / Math.hypot(v[0], v[1]); if (c > bd) { bd = c; best = u; } }
+    if (!drag.dir || drag.dir[0] !== best[0] || drag.dir[1] !== best[1]) { drag.dir = best; preview = [...els, ...repeatCopies(els, best, repeatPick.n, repeatPick.sp)]; }
+    moveReadout = { text: `${repeatPick.total} in all, ${formatInches(repeatPick.sp)} apart (${formatInches(repeatPick.n * repeatPick.sp)} first to last)`, at: sp };
+    requestRender(); return;
+  }
   if (drag.kind === 'pmark') {
     if (!drag.moved && Math.hypot(sp[0] - drag.sp0[0], sp[1] - drag.sp0[1]) < 4) return;
     drag.moved = true;
@@ -3779,6 +3789,17 @@ function endSelectDrag(cancelled) {
   const d = drag;
   drag = null;
   if (!d) return;
+  if (d.kind === 'repeat') {
+    preview = null; moveReadout = null;
+    if (cancelled || !d.dir) { requestRender(); return; } // (a tap: still waiting for a drag)
+    const rp = repeatPick; repeatPick = null;
+    const copies = repeatCopies(doc.elements, d.dir, rp.n, rp.sp);
+    commit([...doc.elements, ...copies]);
+    selection.clear(); copies.forEach((c) => selection.add(c.id));
+    renderOptions(); requestRender();
+    toast(`${rp.total} in all, ${formatInches(rp.sp)} apart (Undo to take the copies back)`);
+    return;
+  }
   if (d.kind === 'mull' || d.kind === 'fsize') {
     const p = preview; preview = null; moveReadout = null;
     if (!cancelled && d.moved && p) commit(p);
@@ -4240,6 +4261,52 @@ function breakAt(wp) {
 // Align: two walls side by side. Tap a face of one: it stays put, and the other slides straight
 // across (square to the face) until its face on that same side lines up with the one tapped.
 let alignPick = null; // { ids: [a, b] }
+// Repeat: copies of the selection in a row. { n: copies, sp: spacing } once typed; then a drag gives the way.
+let repeatPick = null;
+function openRepeatPanel() {
+  closePopovers();
+  movePanel.innerHTML = '';
+  const h = document.createElement('h3'); h.textContent = 'Repeat in a row'; movePanel.append(h);
+  const field = (label, value) => {
+    const row = document.createElement('div'); row.className = 'dist';
+    const l = document.createElement('span'); l.textContent = label; l.style.minWidth = '5.5em';
+    const input = document.createElement('input'); input.type = 'text'; input.inputMode = 'decimal'; input.value = value;
+    row.append(l, input); movePanel.append(row); return input;
+  };
+  const nIn = field('Total', String(prefs.repeatTotal || 11));
+  const spIn = field('Spacing', formatInches(prefs.repeatSp || 10.5));
+  const hint = document.createElement('p'); hint.className = 'hint'; hint.textContent = 'Total: how many there will be in all after the repeat, the one selected included (11 = it plus 10 copies). Spacing: from one to the next. Then drag from the drawing the way they should go.'; movePanel.append(hint);
+  const go = document.createElement('button'); go.className = 'btn primary'; go.textContent = 'Drag the direction';
+  go.addEventListener('click', () => {
+    const total = Math.round(parseFloat(nIn.value)), sp = parseLength(spIn.value), n = total - 1;
+    if (!(total >= 2 && total <= 200)) { toast('Total: how many in all, from 2 to 200'); return; }
+    if (!(sp > 0)) { toast('Spacing: a distance, like 10.5 or 10 1/2'); return; }
+    prefs.repeatTotal = total; prefs.repeatSp = sp; savePrefs();
+    repeatPick = { n, total, sp };
+    movePanel.hidden = true;
+    renderOptions(); requestRender();
+  });
+  movePanel.append(go);
+  for (const i of [nIn, spIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go.click(); } });
+  movePanel.hidden = false;
+  setTimeout(() => nIn.focus(), 0);
+}
+// The ways a row can go: along either grid, square to it, or at 45°.
+function repeatDirs() {
+  const angs = [0];
+  if (doc.grid2 && doc.grid2.on) angs.push((doc.grid2.angle * Math.PI) / 180);
+  const out = [];
+  for (const a of angs) for (let k = 0; k < 8; k++) { const t = a + (k * Math.PI) / 4; out.push([Math.cos(t), Math.sin(t)]); }
+  return out;
+}
+// Copies of the selection (with attached dimensions and openings) stepped k × spacing along dir, k = 1..n.
+function repeatCopies(els, dir, n, sp) {
+  const copying = withAttachedDims(els);
+  const src = els.filter((x) => copying.has(x.id));
+  const out = [];
+  for (let k = 1; k <= n; k++) out.push(...cloneElements(src, els, translateFn(dir[0] * sp * k, dir[1] * sp * k)));
+  return out;
+}
 function alignAt(wp) {
   const ap = alignPick; alignPick = null;
   if (!ap) return;
@@ -5746,7 +5813,7 @@ function nudgeSelection(dx, dy) {
 function setTool(t) {
   if (lenEdit) closeLenBox();
   if (rectEdit) closeRectBox();
-  breakPick = null; alignPick = null;
+  breakPick = null; alignPick = null; repeatPick = null;
   prefs.tool = t; savePrefs();
   texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
   if (t !== 'export') { viewPick = null; curViewId = null; }
@@ -6821,6 +6888,13 @@ function renderOptionsBar() {
       break;
     case 'select': {
       const sel = selectedElements();
+      if (repeatPick && sel.length) {
+        label(`Repeat: ${repeatPick.total} in all (the selected one plus ${repeatPick.n}), ${formatInches(repeatPick.sp)} apart. Drag from the drawing the way they should go`);
+        button('Change…', openRepeatPanel);
+        button('Cancel', () => { repeatPick = null; renderOptions(); requestRender(); });
+        break;
+      }
+      if (repeatPick) repeatPick = null;
       if (refCopy) {
         label('Copy from reference: tap orange lines, or drag a box around them');
         button(`Copy (${refCopy.picked.size})`, copyFromRef, 'primary');
@@ -6993,6 +7067,7 @@ function renderOptionsBar() {
       button('Move…', openMovePanel);
       if (!(types.size === 1 && types.has('opening'))) {
         button('Duplicate', duplicateSelection);
+        button('Repeat…', openRepeatPanel);
         button('Copy', copySelection);
         if (sel.some((e) => (e.type === 'wall' || e.type === 'line') && segmentCount(e) > 1)) button('Separate', separateSelection);
         const groups = new Set(sel.map((e) => e.group).filter(Boolean));
