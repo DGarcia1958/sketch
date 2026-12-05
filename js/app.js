@@ -2376,6 +2376,8 @@ function roofTap(wp) {
   }
   const p = dimSnap(wp);
   if (roofPts.length >= 3 && dist(p, roofPts[0]) * doc.view.scale < 16) { finishRoof(); return; }
+  // (a second tap on the corner just placed, e.g. a double-registered tap, isn't another corner)
+  if (roofPts.length && dist(p, roofPts[roofPts.length - 1]) * doc.view.scale < 8) return;
   roofPts.push(p);
   renderOptions(); requestRender();
 }
