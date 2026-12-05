@@ -41,6 +41,7 @@ export const CATALOG = [
     { kind: 'shower', name: 'Shower', w: 36, d: 36 },
     { kind: 'showerneo', name: 'Corner shower (neo-angle)', w: 38, d: 38 },
     { kind: 'showerdoor', name: 'Shower 30" × 48" (door at one end)', w: 48, d: 30 },
+    { kind: 'showerslide', name: 'Shower 36" × 48" (sliding door)', w: 48, d: 36 },
   ] },
   { group: 'Outdoor', items: [
     { kind: 'tree', name: 'Tree', w: 120, d: 120 },
@@ -370,6 +371,25 @@ export function drawPiece(ctx, kind, w, d) {
         ctx.moveTo(...H); ctx.lineTo(...O);
         ctx.moveTo(...O); ctx.arc(H[0], H[1], dw, Math.PI / 2, Math.PI, false);
         ellipse(ctx, x0 + w * 0.3, y0 + d / 2, 2, 2); // drain
+      });
+      break;
+    }
+    case 'showerslide': {
+      // shower cabin: walls at the back and both ends; two glass panels along the long front on
+      // their own tracks, one fixed (right) and one sliding (left) past it, about 20" open between
+      const x1 = x0 + w, y1 = y0 + d, g = 1.5, t = 1.2, lap = Math.min(4, w * 0.08);
+      rr(ctx, x0, y0, w, d, 1);
+      fine(ctx, () => {
+        const mid = x0 + w / 2;
+        // fixed panel, outer track; sliding panel, inner track, overlapping it a little
+        ctx.moveTo(mid - lap, y1 - g); ctx.lineTo(x1, y1 - g);
+        ctx.moveTo(x0, y1 - g - t); ctx.lineTo(mid + lap, y1 - g - t);
+        // its handle, and which way it slides
+        const hx = x0 + 3; ctx.moveTo(hx, y1 - g - t); ctx.lineTo(hx, y1 - g - t - 2.5);
+        const ay = y1 - g - t - 5, a0 = x0 + w * 0.12, a1 = x0 + w * 0.34;
+        ctx.moveTo(a0, ay); ctx.lineTo(a1, ay); ctx.moveTo(a1 - 2, ay - 1.5); ctx.lineTo(a1, ay); ctx.lineTo(a1 - 2, ay + 1.5);
+        // square drain
+        const dx = x0 + w * 0.62, dy = y0 + d * 0.62; ctx.rect(dx - 2, dy - 2, 4, 4);
       });
       break;
     }
