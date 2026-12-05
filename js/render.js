@@ -1174,23 +1174,29 @@ function stairArrow(ctx, el, g, from, dir, end, word, s, az) {
   ctx.restore();
   ctx.restore();
 }
-// how far past a stair's side the walls under it reach (for its break line): the thickest
-// "Under stair" wall running along that side (side -1: left going up, 1: right)
+// how far past a stair's side its break line carries on, across a wall there: to that wall's far
+// face, where the break crosses it (side -1: left going up, 1: right). Any wall along the side
+// counts; with none there, it stops at the stair's edge.
 function stairReach(elements, st, side) {
   const g = stairGeom(st);
+  if (g.brk == null) return 0;
+  const at = g.brk + (g.sl / g.hw) * side * g.hw; // (where the break meets this side)
   let reach = 0;
   for (const w of elements) {
-    if (w.type !== 'wall' || !w.under || !w.pts) continue;
-    const c = wallCenter(w);
-    const qs = c.flatMap((q, i) => (i ? [[(q[0] + c[i - 1][0]) / 2, (q[1] + c[i - 1][1]) / 2], q] : [q]));
-    for (const q of qs) {
-      const [a, x] = g.local(q);
-      if (a < -1 || a > g.run + 1 || Math.sign(x) !== side) continue;
-      const out = Math.abs(x) + w.thick / 2 - g.hw;
-      if (out > 0 && out <= w.thick + 3) reach = Math.max(reach, out);
+    if (w.type !== 'wall' || !w.pts || w.pts.length < 2) continue;
+    const c = wallCenter(w), t = w.thick || 6;
+    for (let i = 0; i + 1 < c.length; i++) {
+      const L = Math.hypot(c[i + 1][0] - c[i][0], c[i + 1][1] - c[i][1]), n = Math.max(1, Math.ceil(L / 2));
+      for (let j = 0; j <= n; j++) {
+        const q = [c[i][0] + ((c[i + 1][0] - c[i][0]) * j) / n, c[i][1] + ((c[i + 1][1] - c[i][1]) * j) / n], [a, x] = g.local(q);
+        if (Math.sign(x) !== side || Math.abs(a - at) > t + 3) continue;
+        const ax = Math.abs(x);
+        if (ax - t / 2 > g.hw + 2 || ax + t / 2 < g.hw - 0.5) continue; // (its body meets the stair's edge)
+        reach = Math.max(reach, ax + t / 2 - g.hw);
+      }
     }
   }
-  return reach || 6;
+  return Math.min(reach, 24);
 }
 // The part of each "Under stair" wall on the low side of its stair's break line is below the plan's
 // cut (under or beside the treads): wiped from the drawn walls, so only the part past the break shows.
