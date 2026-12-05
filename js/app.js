@@ -3552,6 +3552,7 @@ let elevWallPick = null; // a wall picked on a selected elevation: { elevId, wal
 let elevOpPick = null;   // a window or door picked on one: { elevId, opId }
 function startSelectDrag(wp, sp) {
   if (repeatPick) { drag = { kind: 'repeat', start: wp, sp0: sp }; return; }
+  if (mirrorPick) { drag = { kind: 'mirror', start: wp, cur: wp }; return; }
   // On a selected elevation: tap a wall to pick it (its height can then be set), or drag its top
   if (refCopy) { drag = { kind: 'refPick', start: wp, cur: wp, sp0: sp }; return; }
   const selEl = selection.size === 1 ? doc.elements.find((x) => x.type === 'elev' && !x.ref && selection.has(x.id)) : null;
@@ -3644,6 +3645,16 @@ function startSelectDrag(wp, sp) {
 function moveSelectDrag(wp, sp) {
   if (!drag) return;
   const els = doc.elements;
+  if (drag.kind === 'mirror') {
+    drag.cur = wp;
+    const ax = mirrorAxisOf(drag);
+    drag.ax = ax;
+    if (!ax) { preview = null; requestRender(); return; }
+    // the mirror line, shown long and dashed, with the result
+    const R = 1e3, line = { id: '__mirror', type: 'line', pts: [[ax.A[0] - ax.u[0] * R, ax.A[1] - ax.u[1] * R], [ax.A[0] + ax.u[0] * R, ax.A[1] + ax.u[1] * R]], dash: 'center', weight: 'fine' };
+    preview = [...mirroredDrawing(els, ax.A, ax.u, prefs.mirrorMode || 'copy').els, line];
+    requestRender(); return;
+  }
   if (drag.kind === 'repeat') {
     const v = [wp[0] - drag.start[0], wp[1] - drag.start[1]];
     if (Math.hypot(v[0], v[1]) * doc.view.scale < 10) { drag.dir = null; preview = null; moveReadout = null; requestRender(); return; }
@@ -3789,6 +3800,18 @@ function endSelectDrag(cancelled) {
   const d = drag;
   drag = null;
   if (!d) return;
+  if (d.kind === 'mirror') {
+    preview = null;
+    if (cancelled || !d.ax) { requestRender(); return; } // (a tap: still waiting for a drag)
+    mirrorPick = null;
+    const mode = prefs.mirrorMode || 'copy';
+    const r = mirroredDrawing(doc.elements, d.ax.A, d.ax.u, mode);
+    commit(r.els);
+    selection.clear(); r.ids.forEach((id) => selection.add(id));
+    renderOptions(); requestRender();
+    toast(mode === 'copy' ? 'Mirrored copy added (Undo to take it back)' : mode === 'flip' ? 'Moved to the mirrored side' : 'Flipped in place');
+    return;
+  }
   if (d.kind === 'repeat') {
     preview = null; moveReadout = null;
     if (cancelled || !d.dir) { requestRender(); return; } // (a tap: still waiting for a drag)
@@ -5362,6 +5385,64 @@ function elevationsFrom(wp) {
 }
 
 // Rotating: notes turned past a quarter turn flip to read the right way up (unless that's switched off).
+// Mirror: the selection reflected across a line (A, direction u).
+// mode 'copy': a mirrored copy beside the originals; 'flip': the originals move to the mirrored spot;
+// 'place': flipped where they are, across a line through the selection's middle, square to the drag.
+let mirrorPick = null; // { } while waiting for the drag
+function reflectFn(A, u) {
+  return (p) => { const v = [p[0] - A[0], p[1] - A[1]], k = 2 * (v[0] * u[0] + v[1] * u[1]); const r = (n) => Math.round(n * 1e4) / 1e4; return [r(A[0] - v[0] + k * u[0]), r(A[1] - v[1] + k * u[1])]; };
+}
+const textCentre = (t) => { const m = measureText(t.text || ' ', t.h), a = t.angle || 0; return [t.p[0] + (m.w / 2) * Math.cos(a) - (m.h / 2) * Math.sin(a), t.p[1] + (m.w / 2) * Math.sin(a) + (m.h / 2) * Math.cos(a)]; };
+// One element reflected: shapes follow the points; walls keep their body on the right side, doors
+// swing to the mirrored side, dimensions stay on the mirrored side, notes stay readable.
+function mirrorElement(e, f) {
+  if (e.type === 'elev' || e.type === 'planref') return e; // (an elevation's frame isn't mirrored)
+  let t = transformElement(e, f);
+  if (e.type === 'wall' && (e.just === 'left' || e.just === 'right')) t = { ...t, just: e.just === 'left' ? 'right' : 'left' };
+  if (e.type === 'opening') t = { ...t, flipS: !e.flipS };
+  if (e.type === 'dim' && typeof e.off === 'number') t = { ...t, off: -e.off };
+  if (e.type === 'furn') {
+    // (its front faces the mirrored way)
+    const a = e.angle || 0, o = f(e.p), y = f([e.p[0] - Math.sin(a), e.p[1] + Math.cos(a)]);
+    t = { ...t, angle: Math.atan2(y[1] - o[1], y[0] - o[0]) - Math.PI / 2 };
+  }
+  if (e.type === 'text') {
+    // the note's box lands mirrored; the words still read forwards (and upright)
+    const c = f(textCentre(e)), a = t.angle + Math.PI;
+    const m = measureText(e.text || ' ', e.h);
+    t = { ...t, angle: a, p: [c[0] - (m.w / 2) * Math.cos(a) + (m.h / 2) * Math.sin(a), c[1] - (m.w / 2) * Math.sin(a) - (m.h / 2) * Math.cos(a)] };
+    if (prefs.textUpright !== false) t = uprightText(t);
+  }
+  return t;
+}
+// What the drawing becomes for a mirror across (A, u) in this mode.
+function mirroredDrawing(els, A, u, mode) {
+  const f = reflectFn(A, u);
+  const moving = withAttachedDims(els);
+  const src = els.filter((x) => moving.has(x.id) || (x.type === 'opening' && moving.has(x.wallId)));
+  if (mode === 'copy') {
+    // copies with new ids (openings follow their walls), each then reflected
+    const out = cloneElements(src, els, (p) => p).map((c) => mirrorElement(c, f));
+    return { els: [...els, ...out], ids: out.map((c) => c.id) };
+  }
+  const ids = new Set(src.map((x) => x.id));
+  const out = els.map((x) => (ids.has(x.id) ? mirrorElement(x, f) : x));
+  return { els: out, ids: [...ids] };
+}
+function mirrorAxisOf(d) {
+  // the drag's way, snapped like Repeat
+  const v = [d.cur[0] - d.start[0], d.cur[1] - d.start[1]], L = Math.hypot(v[0], v[1]);
+  if (L * doc.view.scale < 10) return null;
+  let best = null, bd = -2;
+  for (const u of repeatDirs()) { const c = (u[0] * v[0] + u[1] * v[1]) / L; if (c > bd) { bd = c; best = u; } }
+  if (prefs.mirrorMode === 'place') {
+    const byId = byIdMap(), b = unionBounds(selectedElements().map((e) => elementBounds(e, byId)));
+    if (!b) return null;
+    return { A: [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2], u: [-best[1], best[0]] };
+  }
+  return { A: d.start, u: best };
+}
+
 function turnElement(e, f) {
   const t = transformElement(e, f);
   return prefs.textUpright !== false ? uprightText(t) : t;
@@ -5847,7 +5928,7 @@ function nudgeSelection(dx, dy) {
 function setTool(t) {
   if (lenEdit) closeLenBox();
   if (rectEdit) closeRectBox();
-  breakPick = null; alignPick = null; repeatPick = null;
+  breakPick = null; alignPick = null; repeatPick = null; mirrorPick = null;
   prefs.tool = t; savePrefs();
   texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
   if (t !== 'export') { viewPick = null; curViewId = null; }
@@ -6930,6 +7011,14 @@ function renderOptionsBar() {
         break;
       }
       if (repeatPick) repeatPick = null;
+      if (mirrorPick && sel.length) {
+        label('Mirror');
+        seg([['copy', 'Mirror copy'], ['flip', 'Flip across'], ['place', 'Mirror in place']], () => prefs.mirrorMode || 'copy', (v) => { prefs.mirrorMode = v; savePrefs(); renderOptions(); });
+        label((prefs.mirrorMode || 'copy') === 'place' ? 'Drag the way to flip it: it flips over its own middle' : 'Draw the mirror line: drag along it');
+        button('Cancel', () => { mirrorPick = null; renderOptions(); requestRender(); });
+        break;
+      }
+      if (mirrorPick) mirrorPick = null;
       if (refCopy) {
         label('Copy from reference: tap orange lines, or drag a box around them');
         button(`Copy (${refCopy.picked.size})`, copyFromRef, 'primary');
@@ -7103,6 +7192,7 @@ function renderOptionsBar() {
       if (!(types.size === 1 && types.has('opening'))) {
         button('Duplicate', duplicateSelection);
         button('Repeat…', openRepeatPanel);
+        button('Mirror…', () => { repeatPick = null; mirrorPick = {}; renderOptions(); });
         button('Copy', copySelection);
         if (sel.some((e) => (e.type === 'wall' || e.type === 'line') && segmentCount(e) > 1)) button('Separate', separateSelection);
         const groups = new Set(sel.map((e) => e.group).filter(Boolean));
