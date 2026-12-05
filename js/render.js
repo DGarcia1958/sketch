@@ -231,7 +231,7 @@ export function drawRulers(ctx, view, W, H, spacing) {
 // is cut along the other wall instead of left square: a small "patch" polygon
 // carries the body from the square end to the other wall's centreline (T) or
 // far face (corner), at whatever angle they meet.
-const prepCache = new WeakMap();
+const prepCache = new WeakMap(), partialCache = new WeakMap();
 
 function endDir(pts, atStart, len) {
   // Outward direction at an end, averaged over a short length for stability.
@@ -305,12 +305,6 @@ function makePatch(w, pts, k, join) {
   };
 }
 
-// The top of a partial-height wall as seen from above: its two faces and square ends.
-function partialOutline(w) {
-  const c = wallCenter(w), closed = isClosed(c);
-  const a = offsetPolyline(c, w.thick / 2, closed), b = offsetPolyline(c, -w.thick / 2, closed);
-  return closed ? a : [...a, ...b.reverse()];
-}
 // A patch with nothing to do: the space just past a wall's square end is already covered by the walls
 // it meets (their bodies or the patches at their corners), e.g. a wall drawn from another's outside
 // corner. That end stops square where it was drawn, reaching only as far as the cover goes (so its
@@ -344,10 +338,15 @@ function buryEnds(out) {
     p.ext = extendEnds(p.pts, p.inner[0], p.inner[1]);
   }
 }
-export function prepareWalls(elements) {
-  let out = prepCache.get(elements);
+// Full-height walls, joined to each other. Partial-height walls (railings, low walls) are joined
+// among themselves only (preparePartialWalls): they stay below the plan's cut, apart from full walls.
+export function prepareWalls(elements) { return prepareWallSet(elements, false); }
+export function preparePartialWalls(elements) { return prepareWallSet(elements, true); }
+function prepareWallSet(elements, partial) {
+  const cache = partial ? partialCache : prepCache;
+  let out = cache.get(elements);
   if (out) return out;
-  const walls = elements.filter((e) => e.type === 'wall' && !e.partial); // (partial-height walls aren't cut: drawn apart)
+  const walls = elements.filter((e) => e.type === 'wall' && !e.partial === !partial && e.pts && e.pts.length >= 2);
   const ops = openingsByWall(elements);
   out = [];
   for (const w of walls) {
@@ -369,7 +368,7 @@ export function prepareWalls(elements) {
   }
   buryEnds(out);
   out.nodes = buildNodes(out);
-  prepCache.set(elements, out);
+  cache.set(elements, out);
   return out;
 }
 
@@ -617,8 +616,8 @@ export function drawElements(ctx, elements, opts) {
   const lw = ((pencil ? WALL_LW * 1.5 : WALL_LW) * (WALL_WEIGHTS[opts.wallWeight] || 1)) / s; // pencil walls read bolder against the grid
   const byId = new Map(elements.map((e) => [e.id, e]));
   const inkFor = (id) => (opts.dimmed?.has(id) ? COLORS.erase : ink);
-  const prep = prepareWalls(elements);
-  const outerEnds = (p) => p.joins.map((j, k) => (p.patches[k] ? -p.patches[k].back : j.kind === 'corner' ? p.inner[k] + lw : j.kind === 'tee' ? p.inner[k] : j.kind === 'free' ? lw : 0));
+  const prep = prepareWalls(elements), pprep = preparePartialWalls(elements);
+  const outerEnds = (p, lw) => p.joins.map((j, k) => (p.patches[k] ? -p.patches[k].back : j.kind === 'corner' ? p.inner[k] + lw : j.kind === 'tee' ? p.inner[k] : j.kind === 'free' ? lw : 0));
 
   // Room fills sit underneath everything. Glass (a window drawn on an elevation) clears every
   // other fill where it is, so it reads like a window's glass: the paper and grid show through.
@@ -669,14 +668,18 @@ export function drawElements(ctx, elements, opts) {
   ctx.lineCap = 'butt'; ctx.lineJoin = 'miter'; ctx.miterLimit = 4.8; // real corners down to ~25° keep their point; only hairpins bevel
   ctx.strokeStyle = COLORS.bg; ctx.fillStyle = COLORS.bg;
   for (const p of prep) {
-    const oe = outerEnds(p);
+    const oe = outerEnds(p, lw);
     pathPolyline(ctx, p.closed ? p.pts : extendEnds(p.pts, oe[0], oe[1]), p.closed);
     ctx.lineWidth = p.w.thick + 2 * lw; ctx.stroke();
     for (const pa of p.patches) if (pa) { pathPolyline(ctx, pa.outer(lw), true); ctx.fill(); }
   }
   for (const nd of prep.nodes || []) { pathPolyline(ctx, nd.outer(lw), true); ctx.fill(); }
   // partial-height walls: their tops, seen from above, hide the grid too
-  for (const w of elements) if (w.type === 'wall' && w.partial) { pathPolyline(ctx, partialOutline(w), true); ctx.fill(); }
+  for (const p of pprep) {
+    pathPolyline(ctx, p.ext, p.closed); ctx.lineWidth = p.w.thick; ctx.stroke();
+    for (const pa of p.patches) if (pa) { pathPolyline(ctx, pa.inner, true); ctx.fill(); }
+  }
+  for (const nd of pprep.nodes || []) { pathPolyline(ctx, nd.inner, true); ctx.fill(); }
   ctx.restore();
 
   // ---- linework layer ----
@@ -690,7 +693,7 @@ export function drawElements(ctx, elements, opts) {
   L.save();
   L.lineCap = 'butt'; L.lineJoin = 'miter'; L.miterLimit = 4.8; // real corners down to ~25° keep their point; only hairpins bevel
   for (const p of prep) {
-    const oe = outerEnds(p);
+    const oe = outerEnds(p, lw);
     pathPolyline(L, p.closed ? p.pts : extendEnds(p.pts, oe[0], oe[1]), p.closed);
     L.strokeStyle = inkFor(p.w.id); L.lineWidth = p.w.thick + 2 * lw; L.stroke();
     L.fillStyle = inkFor(p.w.id);
@@ -733,14 +736,30 @@ export function drawElements(ctx, elements, opts) {
   L.restore();
 
   // Partial-height walls: below the cut, so seen from above: a light outline of the top, not cut
-  L.save();
-  L.lineJoin = 'miter'; L.lineWidth = 0.9 / s;
-  for (const w of elements) {
-    if (w.type !== 'wall' || !w.partial) continue;
-    L.strokeStyle = inkFor(w.id);
-    pathPolyline(L, partialOutline(w), true); L.stroke();
+  // (joined like full walls: outlines painted on a scratch layer, interiors cut, laid on the linework)
+  if (pprep.length) {
+    const plw = 0.9 / s;
+    const P = getScratch(layer.width, layer.height).getContext('2d');
+    P.setTransform(1, 0, 0, 1, 0, 0); P.clearRect(0, 0, layer.width, layer.height);
+    P.setTransform(L.getTransform());
+    P.lineCap = 'butt'; P.lineJoin = 'miter'; P.miterLimit = 4.8;
+    for (const p of pprep) {
+      const oe = outerEnds(p, plw);
+      pathPolyline(P, p.closed ? p.pts : extendEnds(p.pts, oe[0], oe[1]), p.closed);
+      P.strokeStyle = P.fillStyle = inkFor(p.w.id); P.lineWidth = p.w.thick + 2 * plw; P.stroke();
+      for (const pa of p.patches) if (pa) { pathPolyline(P, pa.outer(plw), true); P.fill(); }
+    }
+    for (const nd of pprep.nodes || []) { P.fillStyle = ink; pathPolyline(P, nd.outer(plw), true); P.fill(); }
+    P.globalCompositeOperation = 'destination-out';
+    P.strokeStyle = P.fillStyle = '#000';
+    for (const p of pprep) {
+      pathPolyline(P, p.ext, p.closed); P.lineWidth = p.w.thick; P.stroke();
+      for (const pa of p.patches) if (pa) { pathPolyline(P, pa.inner, true); P.fill(); }
+    }
+    for (const nd of pprep.nodes || []) { pathPolyline(P, nd.inner, true); P.fill(); }
+    P.globalCompositeOperation = 'source-over';
+    L.save(); L.setTransform(1, 0, 0, 1, 0, 0); L.drawImage(P.canvas, 0, 0); L.restore();
   }
-  L.restore();
   // Edge of flooring across doorways, then door and window symbols
   drawFloorEdges(L, edges, s, ink);
   drawOpenings(L, elements, byId, s, inkFor, lw);

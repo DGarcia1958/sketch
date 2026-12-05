@@ -8,7 +8,7 @@
 
 import { wallCenter, wallPieces, openingsByWall, openingGeom } from './model.js';
 import { closestOnPolyline, offsetPolyline } from './geom.js';
-import { prepareWalls } from './render.js';
+import { prepareWalls, preparePartialWalls } from './render.js';
 import { heightRules, wallTopAt } from './elevation.js';
 import { roofSolids, roofGeometry } from './roof.js';
 
@@ -109,11 +109,19 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
       const top = Math.max(...near.map((p) => topAt(p.w, nd.E)));
       solid(nd.inner, (q) => baseAt(w, q), () => top);
     }
-    // partial-height walls (not joined to others): their own height
-    const ops = openingsByWall(els);
-    for (const w of els) {
-      if (w.type !== 'wall' || !w.partial || !w.pts || w.pts.length < 2) continue;
-      for (const pc of wallPieces(w, ops.get(w.id))) strip(pc.pts, pc.closed, w.thick / 2, (q) => baseAt(w, q), (q) => baseAt(w, q) + (w.h || 42), true);
+    // partial-height walls (joined among themselves): their own height
+    const pprep = preparePartialWalls(els), ptop = (w, q) => baseAt(w, q) + (w.h || 42);
+    for (const p of pprep) {
+      const w = p.w;
+      strip(p.closed ? p.pts : p.ext, p.closed, p.h, (q) => baseAt(w, q), (q) => ptop(w, q), true);
+      for (const pa of p.patches) if (pa) solid(pa.inner, (q) => baseAt(w, q), (q) => ptop(w, q));
+    }
+    for (const nd of pprep.nodes || []) {
+      const near = pprep.filter((p) => !p.closed && [p.pts[0], p.pts[p.pts.length - 1]].some((q) => segLen(q, nd.E) < 1));
+      const w = near[0] && near[0].w;
+      if (!w) continue;
+      const top = Math.max(...near.map((p) => ptop(p.w, nd.E)));
+      solid(nd.inner, (q) => baseAt(w, q), () => top);
     }
     // the wall over and under each opening
     const byId = new Map(els.map((e) => [e.id, e]));
