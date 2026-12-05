@@ -56,13 +56,15 @@ function palEntry(key) {
 // ---------- preferences (per device) ----------
 const prefs = Object.assign({
   tool: 'line', mode: 'straight', style: 'pencil', joints: 'precise',
-  weight: 'medium', arrows: 'none', dash: 'solid', wallThick: 6, wallJust: 'center', stairW: 36, stairTread: 10.5, stairMaxRiser: 7.75, stairEnd: 'bottom', stairJust: 'center',
+  weight: 'medium', arrows: 'none', dash: 'solid', wallThick: 6, wallJust: 'center', stairW: 36, stairTread: 10.5, stairMaxRiser: 7.5, stairEnd: 'bottom', stairJust: 'center',
   fillTarget: 'room', fillColor: 'yellow', fillTexture: 'none', fillTexAngle: 0, customColors: [], stretchFree: false, stretchLock: true, stretchShape: 'lasso', stretchAdd: false, rectKind: 'wall', textH: 9, textBold: false, furnItem: 'Chair', lastDoc: null,
   export: { paper: 'tabloid', orient: 'landscape', scale: '1/4', style: 'white', grid: false, title: true },
 }, JSON.parse(localStorage.getItem('sketch-prefs') || '{}'));
 prefs.feel = Object.assign({}, DEFAULT_FEEL, prefs.feel || {});
 const savePrefs = () => localStorage.setItem('sketch-prefs', JSON.stringify(prefs));
 if (prefs.textH === 4) prefs.textH = 5; // XS notes are now 5" tall
+// (the starting maximum riser is now 7½": a device still on the old 7¾" default moves to it, once)
+if (!prefs.stairRiser75) { if (prefs.stairMaxRiser === 7.75) prefs.stairMaxRiser = 7.5; prefs.stairRiser75 = true; }
 prefs.mode = 'straight'; // (the old Sketch look is gone: lines are Straight or Curve, prefs.lineKind)
 if (prefs.lineKind !== 'curve') prefs.lineKind = 'straight';
 
@@ -4922,7 +4924,7 @@ function stairFrom(a, b) {
   const w = prefs.stairW || 36, R = [-d[1], d[0]];
   const off = prefs.stairJust === 'left' ? w / 2 : prefs.stairJust === 'right' ? -w / 2 : 0;
   const c = [a[0] + R[0] * off, a[1] + R[1] * off];
-  const el = { id: uid(), type: 'stair', p: c, angle: Math.atan2(up[1], up[0]), w, tread: prefs.stairTread || 10.5, maxRiser: prefs.stairMaxRiser || 7.75, rise: stairRiseOn(doc, doc.curFloor) };
+  const el = { id: uid(), type: 'stair', p: c, angle: Math.atan2(up[1], up[0]), w, tread: prefs.stairTread || 10.5, maxRiser: prefs.stairMaxRiser || 7.5, rise: stairRiseOn(doc, doc.curFloor) };
   if (top) { const run = stairGeom(el).run; el.p = [c[0] - up[0] * run, c[1] - up[1] * run]; }
   return el;
 }
@@ -6952,7 +6954,7 @@ function renderOptionsBar() {
       label('Start at');
       seg([['bottom', 'Bottom'], ['top', 'Top']], () => prefs.stairEnd || 'bottom', (v) => { prefs.stairEnd = v; savePrefs(); renderOptions(); });
       seg([['left', 'Left edge'], ['center', 'Center'], ['right', 'Right edge']], () => prefs.stairJust || 'center', (v) => { prefs.stairJust = v; savePrefs(); renderOptions(); });
-      num('stairW', 'Width', 36); num('stairTread', 'Tread', 10.5); num('stairMaxRiser', 'Max riser', 7.75);
+      num('stairW', 'Width', 36); num('stairTread', 'Tread', 10.5); num('stairMaxRiser', 'Max riser', 7.5);
       const rise = stairRiseOn(doc, doc.curFloor);
       label(`${prefs.stairEnd === 'top' ? 'Tap the top edge (at the landing) and drag the way it goes down' : 'Tap where the bottom step starts and drag the way it goes up'} · ${formatInches(rise)} floor to floor`);
       break;
@@ -7528,7 +7530,7 @@ function renderOptionsBar() {
           const a = prompt(what, formatInches(st[key] || dflt)); const n = a == null ? null : parseLength(a);
           if (n > 0) updateSelected((e) => ({ ...e, [key]: n }));
         });
-        num('w', 'Width', 36); num('tread', 'Tread', 10.5); num('maxRiser', 'Max riser', 7.75);
+        num('w', 'Width', 36); num('tread', 'Tread', 10.5); num('maxRiser', 'Max riser', 7.5);
         button(st.risers ? `Risers ${st.risers}…` : 'Risers (auto)…', () => {
           const a = prompt('How many risers? (empty: as many as keep each one under the max riser)', st.risers ? String(st.risers) : '');
           if (a == null) return;

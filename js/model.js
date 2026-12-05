@@ -292,7 +292,7 @@ function sideOf(p, g, el) {
 // rise (floor to floor) is kept up to date by the app from the floor levels; the risers divide
 // it evenly, as many as keep each one at or under maxRiser (or el.risers, when set).
 export function stairGeom(el) {
-  const rise = el.rise > 0 ? el.rise : 108, tread = el.tread > 0 ? el.tread : 10.5, maxR = el.maxRiser > 0 ? el.maxRiser : 7.75;
+  const rise = el.rise > 0 ? el.rise : 108, tread = el.tread > 0 ? el.tread : 10.5, maxR = el.maxRiser > 0 ? el.maxRiser : 7.5;
   const n = el.risers > 1 ? Math.round(el.risers) : Math.max(2, Math.ceil(rise / maxR - 1e-6));
   const rh = rise / n, treads = n - 1, run = treads * tread, hw = (el.w > 0 ? el.w : 36) / 2;
   const u = [Math.cos(el.angle || 0), Math.sin(el.angle || 0)], r = [-u[1], u[0]];
