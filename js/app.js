@@ -4243,9 +4243,43 @@ function linesCross(A, B) {
   }
   return null;
 }
+// Every point where line A crosses another line or a wall (its centreline and both faces).
+function crossingsOf(A) {
+  const out = [];
+  const segsX = (P, Q) => {
+    for (let i = 1; i < P.length; i++) for (let j = 1; j < Q.length; j++) {
+      const p1 = P[i - 1], p2 = P[i], q1 = Q[j - 1], q2 = Q[j];
+      const r = [p2[0] - p1[0], p2[1] - p1[1]], t2 = [q2[0] - q1[0], q2[1] - q1[1]], den = r[0] * t2[1] - r[1] * t2[0];
+      if (Math.abs(den) < 1e-9) continue;
+      const w = [q1[0] - p1[0], q1[1] - p1[1]], t = (w[0] * t2[1] - w[1] * t2[0]) / den, u = (w[0] * r[1] - w[1] * r[0]) / den;
+      if (t < -1e-6 || t > 1 + 1e-6 || u < -1e-6 || u > 1 + 1e-6) continue;
+      out.push([p1[0] + r[0] * t, p1[1] + r[1] * t]);
+    }
+  };
+  for (const o of doc.elements) {
+    if (o.id === A.id || !o.pts || o.pts.length < 2) continue;
+    if (o.type === 'line') segsX(A.pts, o.pts);
+    else if (o.type === 'wall') { const c = wallCenter(o), cl = isClosed(c); for (const P of [c, offsetPolyline(c, o.thick / 2, cl), offsetPolyline(c, -o.thick / 2, cl)]) segsX(A.pts, P); }
+  }
+  return out;
+}
 function breakAt(wp) {
   const bp = breakPick; breakPick = null;
   if (!bp) return;
+  // one line selected: break it where tapped, at the crossing nearby if there is one
+  if (bp.one) {
+    const e = byIdMap().get(bp.one);
+    if (!e) { renderOptions(); return; }
+    const on = closestOnPolyline(wp, e.pts);
+    if (on.d * doc.view.scale > 30) { toast('Tap on the selected line: nothing broken'); renderOptions(); requestRender(); return; }
+    const X = crossingsOf(e).filter((q) => dist(q, wp) * doc.view.scale < 30).sort((a, b) => dist(a, wp) - dist(b, wp))[0];
+    const parts = splitLineAt(e, X || on.point);
+    if (parts.length < 2) { toast('That\'s the end of the line: nothing broken'); renderOptions(); requestRender(); return; }
+    commit(doc.elements.flatMap((x) => (x.id === e.id ? parts : [x])));
+    selection.clear(); renderOptions(); requestRender();
+    toast(X ? 'Line broken where they cross' : 'Line broken where tapped');
+    return;
+  }
   const byId = byIdMap();
   const cands = bp.ids.map((id) => byId.get(id)).filter(Boolean)
     .map((e) => ({ e, d: hitDistance(e, wp, byId) })).sort((a, b) => a.d - b.d);
@@ -6411,6 +6445,7 @@ function renderFloatBar() {
     floatBar.append(b);
   };
   add(selectMore ? '✓ Selecting more' : '+ Select more', () => { selectMore = !selectMore; renderOptions(); }, selectMore);
+  if (sel.length === 1 && sel[0].type === 'line' && !isClosed(sel[0].pts)) add('Break…', () => { selectMore = false; breakPick = { one: sel[0].id }; renderOptions(); toast('Tap where to break it: at a crossing line or wall it snaps there', 4000); });
   if (sel.length === 2 && lw.length === 2 && lw.every((e) => !isClosed(e.pts))) {
     add('Intersect', () => { selectMore = false; intersectSelection(false); });
     add('Corner: square', () => { selectMore = false; intersectSelection(true); });
