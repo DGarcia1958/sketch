@@ -9,7 +9,7 @@
 import { wallCenter, wallPieces, openingsByWall, openingGeom } from './model.js';
 import { closestOnPolyline, offsetPolyline } from './geom.js';
 import { prepareWalls, preparePartialWalls } from './render.js';
-import { heightRules, wallTopAt } from './elevation.js';
+import { heightRules, wallTopAt, floorFootprint } from './elevation.js';
 import { roofSolids, roofGeometry } from './roof.js';
 
 const DOOR_HEAD = 80, WIN_SILL = 36, WIN_HEAD = 84, EYE = 64;
@@ -136,6 +136,24 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
       const top = (q) => (w.partial ? baseAt(w, q) + (w.h || 42) : topAt(w, q));
       if (window) strip(c, false, h, (q) => baseAt(w, q), (q) => Math.min(top(q), baseAt(w, q) + (op.sill ?? WIN_SILL)), false);
       if (head != null && head > 0) strip(c, false, h, (q) => Math.min(top(q), baseAt(w, q) + head), top, false);
+    }
+  }
+
+  // the floor of each upper storey: a slab under everything inside its walls, from its level down to
+  // the ceiling of the floor below (at least an inch, at most a foot thick)
+  const ground0 = Math.min(...floors.map((f) => f.level || 0));
+  for (const f of floors) {
+    const lv = f.level || 0;
+    if (lv <= ground0 + 1) continue;
+    const fp = floorFootprint(f.elements);
+    if (!fp) continue;
+    const below = floors.filter((g) => (g.level || 0) < lv).reduce((a, g) => (!a || g.level > a.level ? g : a), null);
+    const belowTop = below ? (below.level || 0) + (below.height > 0 ? below.height : H) : lv - 12;
+    const bz = lv - Math.min(12, Math.max(1, lv - belowTop));
+    for (const [ax, ay, bx, by] of fp.rects) {
+      // (a hair above the level, clear of the tops of the walls below)
+      quad(P3([ax, ay], lv + 0.05), P3([bx, ay], lv + 0.05), P3([bx, by], lv + 0.05), P3([ax, by], lv + 0.05), MAT.ceiling);
+      quad(P3([ax, ay], bz), P3([bx, ay], bz), P3([bx, by], bz), P3([ax, by], bz), MAT.ceiling);
     }
   }
 

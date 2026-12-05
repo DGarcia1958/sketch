@@ -7818,4 +7818,4 @@ view3d = create3DView($('#view3d'), {
 });
 $('#btn-3d').addEventListener('click', () => { if (view3d.isOpen() && view3d.layout() === 'split') view3d.close(); else view3d.open(); });
 
-window.__sketch = { get doc() { return doc; }, get view3d() { return view3d; }, prefs, render: requestRender, selection, setTool, commit, dimSnap, withAttachedDims, hitCandidates, elevView };
+window.__sketch = { get doc() { return doc; }, openDoc, get view3d() { return view3d; }, prefs, render: requestRender, selection, setTool, commit, dimSnap, withAttachedDims, hitCandidates, elevView };

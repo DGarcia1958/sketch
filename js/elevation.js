@@ -121,6 +121,73 @@ export const DEFAULT_LOOK = {
 // How high walls rise, from the roofs and ceilings over them (shared by elevations and the 3D view).
 // centers: wall id -> centreline; floorOfId: element id -> its floor ({ level, height, elements }).
 export function heightRules(roofs, floors, centers, floorOfId) {
+  const HR = rulesFor(roofs, floors, centers, floorOfId);
+  // With floors stacked: where a floor above covers a wall (stands on it), the wall stops at its own
+  // floor's ceiling instead of carrying on up to a roof (the roof is the upper floor's).
+  if (floors.length > 1 && roofs.length) {
+    const prints = new Map(floors.map((f) => [f, floorFootprint(f.elements)]));
+    HR.coveredAbove = (fl, p) => floors.some((g) => (g.level || 0) > (fl.level || 0) && prints.get(g) && prints.get(g).contains(p));
+    HR.noRoof = rulesFor([], floors, centers, floorOfId);
+  }
+  return HR;
+}
+
+// A floor's footprint: everything inside its walls (the walls too), found on a fine grid:
+// wall bodies (doors and windows ignored, small gaps at corners bridged) are marked, the
+// outside is flooded in from the edges, and what's left is the floor.
+// -> { contains(p), rects: [[x0, y0, x1, y1]] } (plan inches), or null without walls.
+export function floorFootprint(elements) {
+  const segs = [];
+  for (const w of elements) {
+    if (w.type !== 'wall' || !w.pts || w.pts.length < 2) continue;
+    const c = wallCenter(w), r = (w.thick || 6) / 2 + 2;
+    for (let i = 0; i + 1 < c.length; i++) segs.push([c[i], c[i + 1], r]);
+    const a = w.pts[0], b = w.pts[w.pts.length - 1];
+    if (c.length > 2 && Math.hypot(a[0] - b[0], a[1] - b[1]) < 1) segs.push([c[c.length - 1], c[0], r]);
+  }
+  if (!segs.length) return null;
+  let X0 = Infinity, Y0 = Infinity, X1 = -Infinity, Y1 = -Infinity;
+  for (const [a, b, r] of segs) for (const q of [a, b]) { X0 = Math.min(X0, q[0] - r); Y0 = Math.min(Y0, q[1] - r); X1 = Math.max(X1, q[0] + r); Y1 = Math.max(Y1, q[1] + r); }
+  let cell = 2;
+  if (((X1 - X0) / cell) * ((Y1 - Y0) / cell) > 600000) cell = Math.sqrt(((X1 - X0) * (Y1 - Y0)) / 600000);
+  X0 -= cell * 2; Y0 -= cell * 2;
+  const nx = Math.ceil((X1 - X0) / cell) + 3, ny = Math.ceil((Y1 - Y0) / cell) + 3;
+  const g = new Uint8Array(nx * ny), core = new Uint8Array(nx * ny); // g: 1 wall, 2 outside; core: inside a wall's faces
+  for (const [a, b, r] of segs) {
+    const i0 = Math.max(0, Math.floor((Math.min(a[0], b[0]) - r - X0) / cell)), i1 = Math.min(nx - 1, Math.ceil((Math.max(a[0], b[0]) + r - X0) / cell));
+    const j0 = Math.max(0, Math.floor((Math.min(a[1], b[1]) - r - Y0) / cell)), j1 = Math.min(ny - 1, Math.ceil((Math.max(a[1], b[1]) + r - Y0) / cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const d = segDist([X0 + (i + 0.5) * cell, Y0 + (j + 0.5) * cell], a, b); if (d <= r) g[j * nx + i] = 1; if (d <= r - 2.5) core[j * nx + i] = 1; }
+  }
+  const stack = [];
+  for (let i = 0; i < nx; i++) stack.push(i, (ny - 1) * nx + i);
+  for (let j = 0; j < ny; j++) stack.push(j * nx, j * nx + nx - 1);
+  while (stack.length) {
+    const k = stack.pop();
+    if (g[k]) continue;
+    g[k] = 2;
+    const i = k % nx;
+    if (i > 0) stack.push(k - 1);
+    if (i < nx - 1) stack.push(k + 1);
+    if (k >= nx) stack.push(k - nx);
+    if (k < nx * (ny - 1)) stack.push(k + nx);
+  }
+  const inside = (i, j) => i >= 0 && j >= 0 && i < nx && j < ny && g[j * nx + i] !== 2;
+  // (the slab stops just inside the walls' outer faces, not at the bridging margin)
+  const slab = (i, j) => inside(i, j) && (g[j * nx + i] === 0 || core[j * nx + i] === 1);
+  // the floor as rectangles: runs along each row, stacked where the next rows repeat them
+  const rects = [], open = new Map();
+  for (let j = 0; j <= ny; j++) {
+    const runs = [];
+    if (j < ny) for (let i = 0; i < nx; i++) if (slab(i, j)) { const s = i; while (i + 1 < nx && slab(i + 1, j)) i++; runs.push(s + ',' + i); }
+    const next = new Map();
+    for (const key of runs) next.set(key, open.has(key) ? open.get(key) : j);
+    for (const [key, j0] of open) if (!next.has(key)) { const [a, b] = key.split(',').map(Number); rects.push([X0 + a * cell, Y0 + j0 * cell, X0 + (b + 1) * cell, Y0 + j * cell]); }
+    open.clear(); for (const [k, v] of next) open.set(k, v);
+  }
+  return { contains: (p) => inside(Math.floor((p[0] - X0) / cell), Math.floor((p[1] - Y0) / cell)), rects };
+}
+
+function rulesFor(roofs, floors, centers, floorOfId) {
   // Where a wall at plan point p meets the roof: a parapet's top, if it's under a parapet edge;
   // else the roof's underside, if it's under a roof; else null (its own height). (pad: extra reach)
   // The ceiling a wall under a roof meets: a low-slope roof's ceiling is flat, at the highest point
@@ -215,6 +282,7 @@ export function heightRules(roofs, floors, centers, floorOfId) {
 export function wallTopAt(HR, w, p, u, bot, top) {
   const { roofs, floors, centers, floorOfId, anyCeil, shortTop, parapetTopAlong, bearsRoof, roofTopAt, ceilingOver } = HR;
   if (w.h > 0 || w.partial || (!roofs.length && !anyCeil)) return top;
+  if (HR.coveredAbove && HR.coveredAbove(floorOfId.get(w.id) || floors[0], p)) return wallTopAt(HR.noRoof, w, p, u, bot, top);
   if (roofs.length) {
     const st = shortTop(w);
     if (st != null) return st;
