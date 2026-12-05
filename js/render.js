@@ -1242,7 +1242,8 @@ export function drawStairs(ctx, elements, s, inkFor) {
       // the break line, with its little zigzag (carried on across the walls beside it, where asked)
       const m = brk, z = Math.min(3, hw * 0.12), k = sl / hw, xl = -hw - (el.brkL ? stairReach(elements, el, -1) : 0), xr = hw + (el.brkR ? stairReach(elements, el, 1) : 0);
       ctx.beginPath(); ctx.moveTo(m + k * xl, xl);
-      ctx.lineTo(m - z * 0.6, -z * 1.5); ctx.lineTo(m + z, -z * 0.2); ctx.lineTo(m - z, z * 0.2); ctx.lineTo(m + z * 0.6, z * 1.5);
+      const f = sl < 0 ? -1 : 1; // (the zigzag leans with the line)
+      ctx.lineTo(m - f * z * 0.6, -z * 1.5); ctx.lineTo(m + f * z, -z * 0.2); ctx.lineTo(m - f * z, z * 0.2); ctx.lineTo(m + f * z * 0.6, z * 1.5);
       ctx.lineTo(m + k * xr, xr); ctx.stroke();
     }
     stairArrow(ctx, Math.min(g.tread * 0.5, g.run / 2), (brk ?? g.run) - (brk != null ? 2 : g.tread * 0.3), s);

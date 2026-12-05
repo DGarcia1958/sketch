@@ -7539,6 +7539,7 @@ function renderOptionsBar() {
         });
         // (the same footprint, climbing the other way)
         button('Reverse', () => updateSelected((e) => { const g = stairGeom(e); const o = { ...e, p: g.at(g.run, 0), angle: (e.angle || 0) + Math.PI }; delete o.brk; [o.brkL, o.brkR] = [e.brkR, e.brkL]; return o; }));
+        button('Flip break line', () => updateSelected((e) => ({ ...e, brkFlip: !e.brkFlip })));
         // the break line: across the walls beside the stair too, on either side (as you go up)
         button(st.brkL ? 'Break across left wall ✓' : 'Break across left wall', () => updateSelected((e) => ({ ...e, brkL: !e.brkL })));
         button(st.brkR ? 'Break across right wall ✓' : 'Break across right wall', () => updateSelected((e) => ({ ...e, brkR: !e.brkR })));

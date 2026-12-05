@@ -302,7 +302,7 @@ export function stairGeom(el) {
   // slants (it runs from brk - sl on the left side to brk + sl on the right, going up)
   const brkAuto = Math.max(tread, Math.min(run - tread, (Math.floor(48 / rh) + 0.5) * tread));
   const brk = treads >= 2 ? Math.max(tread * 0.5, Math.min(run - tread * 0.5, el.brk > 0 ? el.brk : brkAuto)) : null;
-  const sl = hw * 0.35;
+  const sl = hw * 0.35 * (el.brkFlip ? -1 : 1); // (flipped: it slants the other way)
   // (the stair's underside, for walls under it: a slope about 10" below the nosings)
   const under = (s) => Math.max(0, rh + (s * rh) / tread - 10);
   // a plan point in the stair's own terms: s along the run, x across (left side negative)
