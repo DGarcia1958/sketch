@@ -817,9 +817,10 @@ export function drawElements(ctx, elements, opts) {
   L.restore();
 
   hideUnderStairWalls(L, elements);
-  drawStairs(L, elements, s, inkFor);
+  const saz = opts.lineArrowScale || opts.arrowScale || opts.annoScale || s;
+  drawStairs(L, elements, s, inkFor, saz);
   if (!opts.noMarks) markStrayUnderWalls(L, elements, s);
-  for (const st of opts.stairsAbove || []) drawStairAbove(L, st, s, ink);
+  for (const st of opts.stairsAbove || []) drawStairAbove(L, st, s, ink, saz);
   drawFurniture(L, elements, s, inkFor);
   clearUnderTexts(L, elements);
   drawTexts(L, elements, s, inkFor);
@@ -1145,24 +1146,34 @@ function drawOpenings(ctx, elements, byId, s, inkFor, wallLw = 2.4 / s) {
   ctx.restore();
 }
 
-// A stair on its own floor: its sides, a line at each riser, the UP arrow from the bottom step to a
-// break line about 4' up; past the break (above the plan's cut) the risers are dashed.
-function stairText(ctx, g, el, txt, sAt, h) {
-  // a word along the stair, kept the right way up
-  const m = measureText(txt, h);
+// A stair on its own floor: its sides, a line at each riser, the UP arrow and a break line about 4'
+// up; past the break (above the plan's cut) the risers are dashed.
+// Its arrow, drawn as on a hand-drafted plan: a short heavy slash at the riser it starts from, the
+// word on the line just past it, then the line on to an open arrowhead (the dimensions' own).
+// (local stair coordinates: from/end along the run, dir +1 up the stair, -1 down it)
+function stairArrow(ctx, el, g, from, dir, end, word, s, az) {
+  const h = Math.min(5, g.hw * 0.3), m = measureText(word, h);
+  const t0 = from + dir * 3, t1 = t0 + dir * m.w;
   ctx.save();
-  ctx.translate(sAt, -g.hw / 2);
-  if (Math.cos(el.angle || 0) < -0.02 || (Math.abs(Math.cos(el.angle || 0)) <= 0.02 && Math.sin(el.angle || 0) > 0)) ctx.rotate(Math.PI);
-  ctx.translate(-m.w / 2, -m.h / 2);
-  strokeText(ctx, txt, { h });
-  ctx.restore();
-}
-function stairArrow(ctx, from, to, s) {
-  const d = to > from ? 1 : -1, ah = Math.min(5, Math.abs(to - from) / 3);
-  ctx.beginPath(); ctx.moveTo(from, 0); ctx.lineTo(to, 0);
-  ctx.moveTo(to - d * ah, -ah * 0.45); ctx.lineTo(to, 0); ctx.lineTo(to - d * ah, ah * 0.45);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // the slash at the riser
+  ctx.lineWidth = (LINE_WEIGHTS.heavy || 3.5) / s;
+  ctx.beginPath(); ctx.moveTo(from - 0.9, 0.9); ctx.lineTo(from + 0.9, -0.9); ctx.stroke();
+  // the line, clear of the word
+  ctx.lineWidth = (LINE_WEIGHTS.fine || 1) / s;
+  ctx.beginPath(); ctx.moveTo(from, 0); ctx.lineTo(t0 - dir * 1.5, 0);
+  if ((end - (t1 + dir * 1.5)) * dir > 0) { ctx.moveTo(t1 + dir * 1.5, 0); ctx.lineTo(end, 0); }
   ctx.stroke();
-  ctx.beginPath(); ctx.arc(from, 0, 1.6, 0, Math.PI * 2); ctx.fill();
+  if ((end - (t1 + dir * 1.5)) * dir > 7.5 / az) { ctx.lineWidth = 1.8 / s; openArrow(ctx, [end, 0], [dir, 0], 7.5 / az); }
+  // the word, centred on the line and kept the right way up
+  ctx.save();
+  ctx.translate((t0 + t1) / 2, 0);
+  const a = el.angle || 0;
+  if (Math.cos(a) < -0.02 || (Math.abs(Math.cos(a)) <= 0.02 && Math.sin(a) > 0)) ctx.rotate(Math.PI);
+  ctx.translate(-m.w / 2, -m.h / 2);
+  strokeText(ctx, word, { h });
+  ctx.restore();
+  ctx.restore();
 }
 // how far past a stair's side the walls under it reach (for its break line): the thickest
 // "Under stair" wall running along that side (side -1: left going up, 1: right)
@@ -1220,7 +1231,7 @@ function markStrayUnderWalls(ctx, elements, s) {
     ctx.restore();
   }
 }
-export function drawStairs(ctx, elements, s, inkFor) {
+export function drawStairs(ctx, elements, s, inkFor, az = s) {
   for (const el of elements) {
     if (el.type !== 'stair' || !el.p) continue;
     const g = stairGeom(el), hw = g.hw, ink = inkFor(el.id);
@@ -1246,14 +1257,14 @@ export function drawStairs(ctx, elements, s, inkFor) {
       ctx.lineTo(m - f * z * 0.6, -z * 1.5); ctx.lineTo(m + f * z, -z * 0.2); ctx.lineTo(m - f * z, z * 0.2); ctx.lineTo(m + f * z * 0.6, z * 1.5);
       ctx.lineTo(m + k * xr, xr); ctx.stroke();
     }
-    stairArrow(ctx, Math.min(g.tread * 0.5, g.run / 2), (brk ?? g.run) - (brk != null ? 2 : g.tread * 0.3), s);
-    stairText(ctx, g, el, 'UP', Math.min(g.tread * 1.5, g.run * 0.4), Math.min(5, hw * 0.3));
+    // (it stops short of the break, about a tread and a half)
+    stairArrow(ctx, el, g, 0, 1, Math.max(Math.min(24, g.run), (brk ?? g.run) - 1.5 * g.tread), 'UP', s, az);
     ctx.restore();
   }
 }
 // The same stair seen from the floor it comes up to: the opening's outline, the steps below it
 // (light), and a DN arrow from the top.
-export function drawStairAbove(ctx, el, s, ink) {
+export function drawStairAbove(ctx, el, s, ink, az = s) {
   const g = stairGeom(el), hw = g.hw;
   ctx.save();
   ctx.translate(el.p[0], el.p[1]); ctx.rotate(el.angle || 0);
@@ -1264,8 +1275,7 @@ export function drawStairAbove(ctx, el, s, ink) {
   ctx.beginPath(); for (let k = 1; k < g.n - 1; k++) { ctx.moveTo(k * g.tread, -hw); ctx.lineTo(k * g.tread, hw); } ctx.stroke();
   ctx.restore();
   ctx.lineWidth = 1.1 / s;
-  stairArrow(ctx, g.run - Math.min(g.tread * 0.5, g.run / 2), Math.max(g.run * 0.35, g.run - 6 * g.tread), s);
-  stairText(ctx, g, el, 'DN', Math.max(g.run * 0.6, g.run - g.tread * 1.5), Math.min(5, hw * 0.3));
+  stairArrow(ctx, el, g, g.run, -1, Math.max(g.run * 0.35, g.run - 5 * g.tread), 'DN', s, az);
   ctx.restore();
 }
 
