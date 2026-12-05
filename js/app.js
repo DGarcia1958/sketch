@@ -7565,6 +7565,26 @@ feelSyncs.push(bindSeg($('#feel-arcs'), () => String(prefs.feel.arcs), (v) => { 
 feelSyncs.push(bindSeg($('#feel-step'), () => String(prefs.feel.angleStep), (v) => { prefs.feel.angleStep = parseFloat(v); savePrefs(); snapCtxCache = null; }));
 $('#feel-reset').addEventListener('click', () => { prefs.feel = { ...DEFAULT_FEEL }; savePrefs(); snapCtxCache = null; feelSyncs.forEach((f) => f()); requestRender(); });
 $('#btn-feel').addEventListener('click', (e) => { e.stopPropagation(); const show = feelPanel.hidden; closePopovers(); feelPanel.hidden = !show; feelSyncs.forEach((f) => f()); });
+// Settings: one top-bar button for Style, Grid and Feel, each a tab (it opens on the one used last)
+{
+  const tabs = [['style', 'Style', stylePanel], ['grid', 'Grid', gridPanel], ['feel', 'Feel', feelPanel]];
+  const open = (k) => { prefs.setTab = k; savePrefs(); const btn = $(`#btn-${k}`); const panel = tabs.find((t) => t[0] === k)[2]; if (panel.hidden) btn.click(); };
+  for (const [k, , panel] of tabs) {
+    const strip = document.createElement('div'); strip.className = 'set-tabs';
+    for (const [k2, name] of tabs) {
+      const b = document.createElement('button'); b.className = `btn${k2 === k ? ' on' : ''}`; b.textContent = name;
+      b.addEventListener('click', (e) => { e.stopPropagation(); if (k2 !== k) open(k2); });
+      strip.append(b);
+    }
+    strip.addEventListener('pointerdown', (e) => e.stopPropagation());
+    panel.prepend(strip);
+  }
+  $('#btn-settings').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (tabs.some((t) => !t[2].hidden)) { closePopovers(); return; }
+    open(prefs.setTab || 'style');
+  });
+}
 feelPanel.addEventListener('pointerdown', (e) => e.stopPropagation());
 
 // ---------- library ----------

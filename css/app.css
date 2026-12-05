@@ -278,3 +278,10 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 #view3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
 #view3d .msg3d { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); }
 body.v3-full #toast { position: fixed; }
+
+/* Settings: Style, Grid and Feel as tabs of one panel */
+.popover .set-tabs { display: flex; gap: 1px; background: var(--line); border-radius: 10px; overflow: hidden; margin: 0 0 6px; }
+.popover .set-tabs button { flex: 1; border: 0; border-radius: 0; background: #0c2d58; }
+.popover .set-tabs button.on { background: var(--accent); color: #142033; }
+
+.btn[hidden] { display: none; }
