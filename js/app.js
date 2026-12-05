@@ -333,7 +333,7 @@ function render() {
       if (clip && (f.level || 0) >= me) continue; // (only the floors below show through)
       ctx.save();
       if (clip) { ctx.beginPath(); wallBodiesPath(ctx, els); ctx.clip(); }
-      ctx.globalAlpha = (f.level || 0) < me ? 0.5 : 0.22;
+      ctx.globalAlpha = (f.level || 0) < me ? 0.3 : 0.16;
       drawElements(ctx, fe, { scale: v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, wallWeight: prefs.wallWeight, live: true });
       ctx.restore();
     }
