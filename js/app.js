@@ -4787,7 +4787,14 @@ function syncLevelsLabel() {
   const o = jumpFloor();
   $('#btn-floorjump').hidden = !o;
   if (o) $('#floorjump-label').textContent = o.name;
+  // the one-tap switch for seeing the other floors (faded underneath, and through this floor's walls)
+  const ob = $('#btn-otherfloors');
+  ob.hidden = !o;
+  ob.classList.toggle('on', !prefs.hideOtherFloors);
+  $('#otherfloors-label').textContent = 'Others'; // (lit while the other floors show)
+  ob.title = prefs.hideOtherFloors ? 'Other floors hidden: tap to show them' : 'Other floors showing: tap to hide them';
 }
+$('#btn-otherfloors').addEventListener('click', () => { prefs.hideOtherFloors = !prefs.hideOtherFloors; savePrefs(); syncLevelsLabel(); if (!levelsPanel.hidden) openLevelsPanel(); requestRender(); });
 // The quick jump: the floor last worked on (in this drawing), or else the one below (or above)
 let prevFloor = null; // { doc: drawing id, id: floor id }
 function jumpFloor() {
@@ -4941,7 +4948,7 @@ function openLevelsPanel() {
     doc.floors = [...doc.floors, f];
     switchFloor(f.id); openLevelsPanel();
     toast('Roof plan: only the roofs show, with the walls below dashed. Notes and dimensions you add here stay on the roof plan.', 6000);
-  })]), btn(prefs.hideOtherFloors ? 'Show other floors' : 'Hide other floors', () => { prefs.hideOtherFloors = !prefs.hideOtherFloors; savePrefs(); openLevelsPanel(); requestRender(); }));
+  })]), btn(prefs.hideOtherFloors ? 'Show other floors' : 'Hide other floors', () => { prefs.hideOtherFloors = !prefs.hideOtherFloors; savePrefs(); syncLevelsLabel(); openLevelsPanel(); requestRender(); }));
   hint('Each floor is drawn in the same place; the others show faded underneath. The main floor\'s level is the datum (e.g. 100\'-0"); the other floors are set by how far above it they are. The Roof plan shows only the roofs: draw its notes and dimensions on it, and pick it as a sheet\'s Floor shown in Export.');
   if (curFloor().roof) { P.hidden = false; return; } // (no level zones on the roof plan)
   h(`Level zones on ${curFloor().name}`);
