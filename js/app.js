@@ -91,6 +91,8 @@ async function openDoc(d) {
   // +100'-0", say) was meant from it
   { const ml = (d.floors.find((f) => !f.roof) || {}).level || 0;
     if (ml >= 120 && d.elements.some((e) => e.type === 'roof' && (e.plate ?? 108) < ml - 120)) d.elements = d.elements.map((e) => (e.type === 'roof' && (e.plate ?? 108) < ml - 120 ? { ...e, plate: (e.plate ?? 108) + ml } : e)); }
+  // (roofs traced with a corner tapped twice: the doubled corner kept once)
+  if (d.elements.some((e) => e.type === 'roof' && dedupeRoof(e) !== e)) d.elements = d.elements.map((e) => (e.type === 'roof' ? dedupeRoof(e) : e));
   doc = d;
   curSheetId = null;
   syncLevelsLabel();
@@ -2390,7 +2392,8 @@ function roofEdgeMode(r) {
   return ps.every(Boolean) ? 'parapet' : ps.some(Boolean) ? 'mixed' : 'overhang';
 }
 // The roof with its edges remade for a form (and low edge / gable ends), keeping parapets as they are.
-function shapeRoof(r, form, opts = {}) {
+function shapeRoof(r0, form, opts = {}) {
+  const r = dedupeRoof(r0);
   const P = r.pts, n = P.length, len = (i) => dist(P[i], P[(i + 1) % n]);
   const old = P.map((_, i) => (r.edges || [])[i] || {});
   const parapet = opts.parapet ?? (roofEdgeMode(r) === 'parapet');
@@ -2467,7 +2470,18 @@ function roofShapeOK(r) {
 }
 const ROOF_INSIDE_MSG = 'A hip or gable roof can\'t turn inward (the corner circled in red). Make it low slope or flat, or overlap two roofs for an L.';
 function refuseRoof(r) { markRoofBad(r.pts, false); toast(ROOF_INSIDE_MSG, 6000); requestRender(); }
-function convexPoly(P) {
+// A roof without doubled corners (two taps on one spot leave a corner twice, with an edge of no
+// length between them, which reads as a corner turning inward): each doubled corner kept once,
+// with the edge that leaves it.
+function dedupeRoof(r) {
+  if (!r || !r.pts) return r;
+  const P = r.pts, E = r.edges || [];
+  const keep = P.map((q, i) => dist(q, P[(i + 1) % P.length]) >= 0.5);
+  if (keep.every(Boolean) || keep.filter(Boolean).length < 3) return r;
+  return { ...r, pts: P.filter((_, i) => keep[i]), ...(r.edges ? { edges: E.filter((_, i) => keep[i]) } : {}) };
+}
+function convexPoly(P0) {
+  const P = P0.filter((q, i) => dist(q, P0[(i + 1) % P0.length]) >= 0.5);
   let sg = 0;
   for (let i = 0; i < P.length; i++) {
     const a = P[i], b = P[(i + 1) % P.length], c = P[(i + 2) % P.length];
@@ -2489,6 +2503,7 @@ function finishRoof() {
       if (n == null) { roofPts = []; renderOptions(); requestRender(); return; }
       plate = n + dl;
     }
+    roofPts = roofPts.filter((q, i) => dist(q, roofPts[(i + 1) % roofPts.length]) >= 0.5);
     let el = { id: uid(), type: 'roof', pts: roofPts.slice(), plate, ceiling: 'default', thick: prefs.roofThick ?? 10, overhang: prefs.roofOverhang ?? 12, pitch: prefs.roofPitch || 4, parapetH: 30, edges: roofPts.map(() => ({ kind: 'eave' })) };
     // (an outline with an inside corner can't be a hip roof: it starts as a low-slope one)
     const inside = !convexPoly(el.pts);
