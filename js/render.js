@@ -1246,7 +1246,9 @@ function drawScaleBars(ctx, elements, s, inkFor) {
 // The main floor's level (+100'-0", say): patio levels are kept from it, and shown with it added.
 let planDatum = 0;
 export function setPlanDatum(n) { planDatum = n || 0; }
-const fmtLv = (n) => { const neg = n < -0.01, q = Math.round(Math.abs(n) * 4) / 4, ft = Math.floor(q / 12), inch = +(q - ft * 12).toFixed(2); return `${neg ? '-' : n > 0.01 ? '+' : ''}${ft}'-${inch}"`; };
+// a true level (FF, GR, a roof's plate): no + sign; fmtLvDiff: a difference (a level zone, from its floor)
+const fmtLvAt = (n, plus) => { const neg = n < -0.01, q = Math.round(Math.abs(n) * 4) / 4, ft = Math.floor(q / 12), inch = +(q - ft * 12).toFixed(2); return `${neg ? '-' : plus && n > 0.01 ? '+' : ''}${ft}'-${inch}"`; };
+const fmtLv = (n) => fmtLvAt(n, false), fmtLvDiff = (n) => fmtLvAt(n, true);
 // A level marker: a small target, quarters filled, with its level beside it (sized to the
 // drawing, as S notes are: 6" letters)
 function levelTarget(ctx, m, text, s) {
@@ -1272,7 +1274,7 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
     ctx.save();
     ctx.strokeStyle = inkFor(z.id); ctx.globalAlpha = 0.7; ctx.lineWidth = 1 / s; ctx.setLineDash([8 / s, 5 / s]);
     pathPolyline(ctx, z.pts, true); ctx.stroke(); ctx.setLineDash([]);
-    const c = centroid(z.pts), text = `${z.name ? `${z.name.toUpperCase()} ` : ''}FF ${fmtLv(z.level || 0)}`, h = 10 / s;
+    const c = centroid(z.pts), text = `${z.name ? `${z.name.toUpperCase()} ` : ''}FF ${fmtLvDiff(z.level || 0)}`, h = 10 / s;
     ctx.globalAlpha = 0.9; ctx.translate(c[0] - measureText(text, h).w / 2, c[1] + h * 1.2); strokeText(ctx, text, { h });
     ctx.restore();
   }

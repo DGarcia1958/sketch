@@ -79,6 +79,8 @@ function newDoc(name) {
     grid2: { on: false, angle: 30, ox: 0, oy: 0, color: GRID2_COLORS[0] },
     view: { scale: 2, ox: RULER + 30, oy: RULER + 30 },
     thumb: null,
+    // (a new drawing's main floor sits at the usual 100'-0" datum)
+    floors: [{ id: 'f1', name: 'Main floor', level: 1200, height: null }], curFloor: 'f1', floorEls: {},
   };
 }
 
@@ -2483,7 +2485,7 @@ function finishRoof() {
     let plate = (f.level || 0) + (f.height > 0 ? f.height : prefs.elevH || 108);
     { // (each roof asks where it sits: its plate, prefilled with the floor's ceiling height)
       const dl = mainLevel();
-      const n = askLevel(`Plate height for this roof: top of the walls it bears on, from the main floor (FF ${fmtLevel(dl)})`, plate - dl);
+      const n = askLevel(`Plate height for this roof: top of the walls it bears on, from the main floor (FF ${fmtElev(dl)})`, plate - dl);
       if (n == null) { roofPts = []; renderOptions(); requestRender(); return; }
       plate = n + dl;
     }
@@ -4728,8 +4730,10 @@ function planWalls() {
 }
 function mainLevel() { return doc && doc.floors ? (doc.floors.find((f) => !f.roof) || {}).level || 0 : 0; }
 // A patio's level: asked as up or down from the main floor, which is named, true level and all
-const askPatioLevel = (cur) => askLevel(`Top of the patio at its high side (along the house): how far above or below the main floor, FF ${fmtLevel(mainLevel())}? (e.g. -6" for 6" below)`, cur);
+const askPatioLevel = (cur) => askLevel(`Top of the patio at its high side (along the house): how far above or below the main floor, FF ${fmtElev(mainLevel())}? (e.g. -6" for 6" below)`, cur);
 const fmtLevel = (n) => (n < -0.01 ? `-${formatInches(-n)}` : n > 0.01 ? `+${formatInches(n)}` : '0\'-0"');
+// A true elevation (the main floor's datum, or a level measured on it): no + sign, it isn't a difference
+const fmtElev = (n) => (n < -0.01 ? `-${formatInches(-n)}` : n > 0.01 ? formatInches(n) : '0\'-0"');
 const askLevel = (q, cur) => { const a = prompt(q, fmtLevel(cur || 0)); if (a == null) return null; const neg = /^\s*-/.test(a), n = parseLength(a.replace(/^\s*[-+]/, '')); return n == null ? null : neg ? -n : n; };
 const levelsPanel = $('#levels-panel');
 levelsPanel.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -4763,7 +4767,7 @@ function openLevelsPanel() {
     row(btn(`${on ? '● ' : ''}${f.name}`, () => { switchFloor(f.id); openLevelsPanel(); }, `grow ${on ? 'on' : ''}`),
       // The main floor holds the drawing's datum (e.g. 100'-0"); every other floor is typed as its
       // height above (or below) the main floor, and moves with it when the datum changes.
-      btn(isMain ? fmtLevel(f.level || 0) : `${fmtLevel(f.level || 0)} (${fmtLevel((f.level || 0) - ml)})`, () => {
+      btn(isMain ? fmtElev(f.level || 0) : `${fmtElev(f.level || 0)} (${fmtLevel((f.level || 0) - ml)})`, () => {
         const n = isMain ? askLevel(`Main floor elevation (the datum, e.g. 100'-0"). The other floors move with it`, f.level)
           : askLevel(`${f.name}: how far above the main floor (negative: below)`, (f.level || 0) - ml);
         if (n == null) return;
@@ -6638,7 +6642,7 @@ function renderOptionsBar() {
             });
           }
           if (nEave) seg(pitchItems.map(([v, t]) => [String(v), `${t}:12`]), () => String(cur.pitch ?? 4), (v) => { if (+v >= 2) { prefs.roofPitch = +v; savePrefs(); } setR({ pitch: +v, edges: edges.map((x) => { const c = { ...x }; delete c.pitch; return c; }) }); });
-          { const dl = mainLevel(); button(`Plate ${formatInches(cur.plate)}${dl ? ` (${fmtLevel(cur.plate - dl)} from FF)` : ''}…`, () => { const n = askLevel(`Plate height: top of the walls the roof bears on, from the main floor (FF ${fmtLevel(dl)})`, cur.plate - dl); if (n != null) setR({ plate: n + dl }); }); }
+          { const dl = mainLevel(); button(`Plate ${formatInches(cur.plate)}${dl ? ` (${fmtLevel(cur.plate - dl)} from FF)` : ''}…`, () => { const n = askLevel(`Plate height: top of the walls the roof bears on, from the main floor (FF ${fmtElev(dl)})`, cur.plate - dl); if (n != null) setR({ plate: n + dl }); }); }
           seg([6, 8, 10, 12, 14].map((n) => [String(n), `${formatInches(n)} thick`]), () => String(cur.thick ?? 10), (v) => { prefs.roofThick = +v; savePrefs(); setR({ thick: +v }); });
           // the ceiling under it: the floor's ceiling height, or the underside of the roof (older roofs: the roof)
           seg([['default', `Ceiling at ${(() => { const fh = (doc.floors.find((x) => !x.roof && x.height > 0) || {}).height; return fh ? formatInches(fh) : 'floor height'; })()}`], ['roof', 'Ceiling follows roof']], () => (cur.ceiling === 'default' ? 'default' : 'roof'), (v) => setR({ ceiling: v }));
@@ -6962,8 +6966,8 @@ function renderOptionsBar() {
       }
       if (sel.length === 1 && (types.has('spot') || types.has('zone'))) {
         const x = sel[0], spot = x.type === 'spot';
-        { const ml = mainLevel(); label(spot ? `Ground spot ${fmtLevel((x.z || 0) + ml)}${ml ? ` (${fmtLevel(x.z || 0)} from FF)` : ''}` : `Level zone ${fmtLevel(x.level || 0)}`); }
-        button(spot ? 'Ground level…' : 'Zone level…', () => { const n = askLevel(spot ? `Ground level here: how far above or below the main floor, FF ${fmtLevel(mainLevel())}? (e.g. -1'6" for 1'-6" below)` : 'Floor level of this zone, from this floor', spot ? x.z : x.level); if (n != null) updateSelected((e) => (spot ? { ...e, z: n } : { ...e, level: n })); });
+        { const ml = mainLevel(); label(spot ? `Ground spot ${fmtElev((x.z || 0) + ml)}${ml ? ` (${fmtLevel(x.z || 0)} from FF)` : ''}` : `Level zone ${fmtLevel(x.level || 0)}`); }
+        button(spot ? 'Ground level…' : 'Zone level…', () => { const n = askLevel(spot ? `Ground level here: how far above or below the main floor, FF ${fmtElev(mainLevel())}? (e.g. -1'6" for 1'-6" below)` : 'Floor level of this zone, from this floor', spot ? x.z : x.level); if (n != null) updateSelected((e) => (spot ? { ...e, z: n } : { ...e, level: n })); });
         button('Delete', deleteSelection, 'danger');
         break;
       }
