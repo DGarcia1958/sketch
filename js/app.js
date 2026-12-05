@@ -4759,8 +4759,28 @@ function openLevelsPanel() {
         }));
       continue;
     }
+    const ml = mainLevel(), isMain = f === doc.floors.find((x) => !x.roof);
     row(btn(`${on ? '● ' : ''}${f.name}`, () => { switchFloor(f.id); openLevelsPanel(); }, `grow ${on ? 'on' : ''}`),
-      btn(fmtLevel(f.level || 0), () => { const n = askLevel(`Finish floor of ${f.name}, from the main floor`, f.level); if (n != null) { const dz = n - (f.level || 0), shift = (els) => (els || []).map((e) => (e.type === 'flmark' ? { ...e, z: (e.z || 0) + dz } : e)); if (f.id === doc.curFloor) doc.elements = shift(doc.elements); else if (doc.floorEls[f.id]) doc.floorEls = { ...doc.floorEls, [f.id]: shift(doc.floorEls[f.id]) }; doc.floors = doc.floors.map((x) => (x.id === f.id ? { ...x, level: n } : x)); scheduleSave(); openLevelsPanel(); requestRender(); } }),
+      // The main floor holds the drawing's datum (e.g. 100'-0"); every other floor is typed as its
+      // height above (or below) the main floor, and moves with it when the datum changes.
+      btn(isMain ? fmtLevel(f.level || 0) : `${fmtLevel(f.level || 0)} (${fmtLevel((f.level || 0) - ml)})`, () => {
+        const n = isMain ? askLevel(`Main floor elevation (the datum, e.g. 100'-0"). The other floors move with it`, f.level)
+          : askLevel(`${f.name}: how far above the main floor (negative: below)`, (f.level || 0) - ml);
+        if (n == null) return;
+        const lvl = isMain ? n : ml + n, dz = lvl - (f.level || 0);
+        if (Math.abs(dz) < 1e-6) return;
+        // (floor level markers carry their floor's level)
+        const shift = (els) => (els || []).map((e) => (e.type === 'flmark' ? { ...e, z: (e.z || 0) + dz } : e));
+        const moving = isMain ? doc.floors.filter((x) => !x.roof) : [f];
+        for (const m of moving) {
+          if (m.id === doc.curFloor) doc.elements = shift(doc.elements);
+          else if (doc.floorEls[m.id]) doc.floorEls = { ...doc.floorEls, [m.id]: shift(doc.floorEls[m.id]) };
+        }
+        doc.floors = doc.floors.map((x) => (moving.includes(x) ? { ...x, level: (x.level || 0) + dz } : x));
+        // (roofs keep their plates as true levels: they ride with the datum)
+        if (isMain) doc.elements = doc.elements.map((e) => (e.type === 'roof' && e.plate != null ? { ...e, plate: e.plate + dz } : e));
+        scheduleSave(); openLevelsPanel(); requestRender();
+      }),
       btn(f.height > 0 ? `ceiling ${formatInches(f.height)}` : 'ceiling …', () => { const a = prompt(`Ceiling height on ${f.name}: full-height walls rise to it (empty: each elevation's)`, f.height > 0 ? formatInches(f.height) : ''); if (a == null) return; const n = a.trim() ? parseLength(a) : null; doc.floors = doc.floors.map((x) => (x.id === f.id ? { ...x, height: n > 0 ? n : null } : x)); scheduleSave(); openLevelsPanel(); requestRender(); }),
       btn('…', () => {
         const a = prompt(`Rename ${f.name} (or type DELETE to remove this floor and what's drawn on it)`, f.name);
@@ -4779,8 +4799,9 @@ function openLevelsPanel() {
     const nReal = doc.floors.filter((f) => !f.roof).length;
     const name = prompt('Name for the new floor', nReal === 1 ? 'Upper floor' : `Floor ${nReal + 1}`);
     if (name == null) return;
-    const level = askLevel('Its finish floor, from the main floor', top + 121);
-    if (level == null) return;
+    const ml = mainLevel(), up = askLevel('How far above the main floor (negative: below)', top - ml + 121);
+    if (up == null) return;
+    const level = ml + up;
     const f = { id: uid(), name: name.trim() || 'Floor', level, height: null };
     doc.floors = [...doc.floors, f];
     switchFloor(f.id); openLevelsPanel();
@@ -4790,7 +4811,7 @@ function openLevelsPanel() {
     switchFloor(f.id); openLevelsPanel();
     toast('Roof plan: only the roofs show, with the walls below dashed. Notes and dimensions you add here stay on the roof plan.', 6000);
   })]), btn(prefs.hideOtherFloors ? 'Show other floors' : 'Hide other floors', () => { prefs.hideOtherFloors = !prefs.hideOtherFloors; savePrefs(); openLevelsPanel(); requestRender(); }));
-  hint('Each floor is drawn in the same place; the others show faded underneath. Levels are from the main floor (0\'-0"). The Roof plan shows only the roofs: draw its notes and dimensions on it, and pick it as a sheet\'s Floor shown in Export.');
+  hint('Each floor is drawn in the same place; the others show faded underneath. The main floor\'s level is the datum (e.g. 100\'-0"); the other floors are set by how far above it they are. The Roof plan shows only the roofs: draw its notes and dimensions on it, and pick it as a sheet\'s Floor shown in Export.');
   if (curFloor().roof) { P.hidden = false; return; } // (no level zones on the roof plan)
   h(`Level zones on ${curFloor().name}`);
   const zones = doc.elements.filter((e) => e.type === 'zone');
