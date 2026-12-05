@@ -3590,11 +3590,12 @@ function startSelectDrag(wp, sp) {
     return;
   }
   if (h) {
-    // Drag a vertex; other ends joined to it come along.
+    // Drag a vertex; other ends joined to it come along only if they're selected too
+    // (only what's selected moves: an unselected line ending there stays put).
     const el = byIdMap().get(h.id);
     const joined = [];
     for (const o of doc.elements) {
-      if ((o.type !== 'line' && o.type !== 'wall') || o.id === h.id) continue;
+      if ((o.type !== 'line' && o.type !== 'wall') || o.id === h.id || !selection.has(o.id)) continue;
       o.pts.forEach((p, i) => { if (dist(p, el.pts[h.idx]) < 0.5) joined.push({ id: o.id, idx: i }); });
     }
     drag = { kind: 'vertex', h, joined, start: wp, sctx: buildSnapCtx(new Set([h.id, ...joined.map((j) => j.id)]), el.type) };
@@ -3841,7 +3842,8 @@ function endSelectDrag(cancelled) {
   if (d.poly) roofBad = null;
   if (badRoof) refuseRoof(badRoof);
   else if (!cancelled && p && (d.kind === 'vertex' || d.moved)) {
-    let next = keepJoints(doc.elements, p, d.kind !== 'vertex');
+    // (an end dragged: only what's selected moves; a piece meeting it that isn't selected stays put)
+    let next = keepJoints(doc.elements, p, d.kind !== 'vertex', d.kind === 'vertex' && !d.poly ? new Set(selection) : null);
     // a wall's end dragged onto the end of another running on in line: they become one wall
     if (d.kind === 'vertex' && !d.poly) {
       const w = next.find((x) => x.id === d.h.id);
@@ -3945,9 +3947,10 @@ function moveEndTo(e, atStart, P) {
 }
 // wallsOnly: only walls keep their joints (moving or turning selected lines leaves the lines they
 // touch where they are; walls still stay joined)
-function keepJoints(before, after, wallsOnly = false) {
+// only: if given, just the joints between these pieces are kept (the rest come apart)
+function keepJoints(before, after, wallsOnly = false, only = null) {
   const prevById = new Map(before.map((e) => [e.id, e]));
-  const joints = captureJoints(before).filter((j) => !wallsOnly || (prevById.get(j.x) || {}).type === 'wall');
+  const joints = captureJoints(before).filter((j) => (!wallsOnly || (prevById.get(j.x) || {}).type === 'wall') && (!only || (only.has(j.x) && only.has(j.y))));
   if (!joints.length) return after;
   const changed = new Set(after.filter((e) => prevById.get(e.id) !== e).map((e) => e.id));
   if (!changed.size) return after;
