@@ -5460,7 +5460,7 @@ function copySelection() {
   const byId = byIdMap(), ids = new Set(els.map((e) => e.id));
   const loose = els.filter((e) => e.type === 'opening' && !ids.has(e.wallId) && byId.get(e.wallId)).map((e) => {
     const g = openingGeom(e, byId.get(e.wallId));
-    return { op: JSON.parse(JSON.stringify(e)), a: g.a, b: g.b, dir: g.dir };
+    return { op: JSON.parse(JSON.stringify(e)), a: g.a, b: g.b, dir: g.dir, t: g.thick };
   });
   clip = { els: JSON.parse(JSON.stringify(els)), ids: els.map((e) => e.id), loose };
   const n = els.filter((e) => e.type !== 'opening').length + loose.length;
@@ -5477,8 +5477,11 @@ function pasteLoose(loose, els) {
     let best = null;
     for (const w of walls) {
       const c = wallCenter(w), cum = cumLengths(c), pa = arcPosition(c, cum, L.a), pb = arcPosition(c, cum, L.b);
-      const tol = w.thick / 2 + 1;
+      // (walls stacked roughly over each other: their bodies overlap in plan, and they run the same way)
+      const tol = (w.thick + (L.t || w.thick)) / 2 + 2;
       if (pa.d > tol || pb.d > tol) continue;
+      const v = [pb.point[0] - pa.point[0], pb.point[1] - pa.point[1]], lv = Math.hypot(v[0], v[1]);
+      if (!lv || Math.abs((v[0] * L.dir[0] + v[1] * L.dir[1]) / lv) < 0.98) continue;
       const d = pa.d + pb.d;
       if (!best || d < best.d) best = { w, c, d, s0: pa.s, s1: pb.s };
     }
