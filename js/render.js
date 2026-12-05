@@ -608,6 +608,25 @@ export function splitAlpha(color) {
 
 const DASHES = { dashed: [10, 6], dotted: [0.1, 5], center: [18, 5, 3, 5] };
 
+// Adds the bodies of a floor's walls (full and partial height, joints included) to ctx's path as
+// closed outlines, to clip by (nonzero: overlapping pieces simply add up).
+export function wallBodiesPath(ctx, elements) {
+  const area = (P) => P.reduce((a, q, i) => { const r = P[(i + 1) % P.length]; return a + q[0] * r[1] - r[0] * q[1]; }, 0);
+  // (each outline wound the same way, so where two overlap they add up rather than cancel)
+  const one = (P, hole) => { if (P.length < 3) return; if ((area(P) < 0) !== !!hole) P = [...P].reverse(); ctx.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]); ctx.closePath(); };
+  for (const prep of [prepareWalls(elements), preparePartialWalls(elements)]) {
+    for (const p of prep) {
+      if (p.closed) {
+        const a = offsetPolyline(p.pts, p.h, true), b = offsetPolyline(p.pts, -p.h, true);
+        // a ring: outer one way, inner the other (so the middle stays out)
+        const [o, i] = Math.abs(area(a)) > Math.abs(area(b)) ? [a, b] : [b, a]; one(o); one(i, true);
+      } else one([...offsetPolyline(p.ext, p.h, false), ...offsetPolyline(p.ext, -p.h, false).reverse()]);
+      for (const pa of p.patches) if (pa) one(pa.inner);
+    }
+    for (const nd of prep.nodes || []) one(nd.inner);
+  }
+}
+
 // opts: { scale, style:'pencil'|'cad', joints:'precise'|'overshoot', overshootPx, dimmed:Set }
 export function drawElements(ctx, elements, opts) {
   const s = opts.scale;

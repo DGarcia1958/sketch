@@ -2,7 +2,7 @@
 import { dist, isClosed, polylineLength, closestOnPolyline, offsetPolyline, add as vAdd, sub as vSub, mul as vMul, norm as vNorm } from './geom.js';
 import { interpretStroke, snapPoint, detectArrowhead, DEFAULT_FEEL } from './stroke.js';
 import {
-  COLORS, RULER, LINE_WEIGHTS, TEXTURES, drawGrid, drawRulers, drawElements, hexToRgba, pathPolyline, drawDim,
+  COLORS, RULER, LINE_WEIGHTS, TEXTURES, drawGrid, drawRulers, drawElements, wallBodiesPath, hexToRgba, pathPolyline, drawDim,
   drawTextEl, drawAreaLabel, areaLabel, centroid, centredOrigin,
   setPlanDatum,
 } from './render.js';
@@ -322,16 +322,21 @@ function render() {
   // (Export preview: lines at the weight they will print, for this scale and the Lines choice)
   const pL = exporting ? exportLayout() : null;
   // the other floors, faded underneath (the one below most clearly)
-  if (!exporting && !prefs.hideOtherFloors && doc.floors && doc.floors.length > 1 && !curFloor().roof) {
+  const otherFloors = !exporting && !prefs.hideOtherFloors && doc.floors && doc.floors.length > 1 && !curFloor().roof;
+  const drawOtherFloors = (clip) => {
     const me = curFloor().level || 0;
     for (const f of doc.floors) {
       const fe = f.id !== doc.curFloor && !f.roof && doc.floorEls[f.id];
       if (!fe || !fe.length) continue;
-      ctx.save(); ctx.globalAlpha = (f.level || 0) < me ? 0.5 : 0.22;
+      if (clip && (f.level || 0) >= me) continue; // (only the floors below show through)
+      ctx.save();
+      if (clip) { ctx.beginPath(); wallBodiesPath(ctx, els); ctx.clip(); }
+      ctx.globalAlpha = (f.level || 0) < me ? 0.5 : 0.22;
       drawElements(ctx, fe, { scale: v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, wallWeight: prefs.wallWeight, live: true });
       ctx.restore();
     }
-  }
+  };
+  if (otherFloors) drawOtherFloors(false);
   const refTop = !!prefs.refOnTop || !!refCopy; // (picking lines to copy: the orange comes to the top)
   if (!exporting && !refTop) drawRefElevations(els);
   setPlanDatum(mainLevel());
@@ -357,6 +362,8 @@ function render() {
     wallWeight: prefs.wallWeight,
     onEdgesLate: requestRender, // after an edit, door thresholds catch up a moment later
   });
+  // the floors below show through this floor's walls too (faded, as underneath)
+  if (otherFloors) drawOtherFloors(true);
   if (savedColors) Object.assign(COLORS, savedColors);
   // Reference plans (on screen only, faint): the plan turned to sit above an elevation
   if (!exporting) for (const r of els) {
