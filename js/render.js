@@ -1174,8 +1174,8 @@ function stairArrow(ctx, el, g, from, dir, end, word, s, az) {
   ctx.restore();
   ctx.restore();
 }
-// how far past a stair's side its break line carries on, across a wall there: to that wall's far
-// face, where the break crosses it (side -1: left going up, 1: right). Any wall along the side
+// how far past a stair's side its break line carries on, across a wall there: a little past that
+// wall's far face, where the break crosses it (side -1: left going up, 1: right). Any wall along the side
 // counts; with none there, it stops at the stair's edge.
 function stairReach(elements, st, side) {
   const g = stairGeom(st);
@@ -1196,7 +1196,7 @@ function stairReach(elements, st, side) {
       }
     }
   }
-  return Math.min(reach, 24);
+  return reach > 0 ? Math.min(reach, 24) + 2.5 : 0; // (2½" past the face, as a break line is drawn by hand)
 }
 // The part of each "Under stair" wall on the low side of its stair's break line is below the plan's
 // cut (under or beside the treads): wiped from the drawn walls, so only the part past the break shows.
