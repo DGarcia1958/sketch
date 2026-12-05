@@ -5456,16 +5456,53 @@ function copySelection() {
   if (!selection.size) return;
   const copying = withAttachedDims(doc.elements);
   const els = doc.elements.filter((x) => copying.has(x.id) || (x.type === 'opening' && copying.has(x.wallId)));
-  clip = { els: JSON.parse(JSON.stringify(els)), ids: els.map((e) => e.id) };
-  const n = els.filter((e) => e.type !== 'opening').length;
-  toast(`Copied ${n} item${n === 1 ? '' : 's'}. Paste on any floor, in the same spot`);
+  // (a door or window copied without its wall: where it sits in plan, so a paste can find the wall there)
+  const byId = byIdMap(), ids = new Set(els.map((e) => e.id));
+  const loose = els.filter((e) => e.type === 'opening' && !ids.has(e.wallId) && byId.get(e.wallId)).map((e) => {
+    const g = openingGeom(e, byId.get(e.wallId));
+    return { op: JSON.parse(JSON.stringify(e)), a: g.a, b: g.b, dir: g.dir };
+  });
+  clip = { els: JSON.parse(JSON.stringify(els)), ids: els.map((e) => e.id), loose };
+  const n = els.filter((e) => e.type !== 'opening').length + loose.length;
+  toast(`Copied ${n} item${n === 1 ? '' : 's'}. Paste on any floor, in the same spot${loose.length ? ' (doors and windows go into the wall there)' : ''}`);
   renderOptions();
+}
+// Doors and windows copied on their own: each goes into the wall on this floor that runs through
+// the same spot (same place and width; heights as copied). Those with no wall there are left out.
+function pasteLoose(loose, els) {
+  const walls = els.filter((e) => e.type === 'wall' && e.pts && e.pts.length >= 2);
+  const out = [];
+  let missed = 0;
+  for (const L of loose) {
+    let best = null;
+    for (const w of walls) {
+      const c = wallCenter(w), cum = cumLengths(c), pa = arcPosition(c, cum, L.a), pb = arcPosition(c, cum, L.b);
+      const tol = w.thick / 2 + 1;
+      if (pa.d > tol || pb.d > tol) continue;
+      const d = pa.d + pb.d;
+      if (!best || d < best.d) best = { w, c, d, s0: pa.s, s1: pb.s };
+    }
+    if (!best || Math.abs(best.s1 - best.s0) < 1) { missed++; continue; }
+    // (a wall drawn the other way: the hinge and swing stay where they were)
+    const back = best.s1 < best.s0;
+    const op = { ...L.op, id: uid(), wallId: best.w.id, s0: Math.min(best.s0, best.s1), s1: Math.max(best.s0, best.s1) };
+    if (back) { op.flipH = !op.flipH; op.flipS = !op.flipS; }
+    out.push(op);
+  }
+  return { out, missed };
 }
 function pasteClip() {
   if (!clip || !doc) return;
   const here = new Set(doc.elements.map((e) => e.id));
   const off = clip.ids.some((id) => here.has(id)) ? Math.max(doc.grid.snap || 0, 24) : 0;
-  const copies = cloneElements(clip.els.filter((e) => e.type !== 'opening'), clip.els, translateFn(off, off));
+  let copies = cloneElements(clip.els.filter((e) => e.type !== 'opening'), clip.els, translateFn(off, off));
+  let missed = 0;
+  if (clip.loose && clip.loose.length) {
+    if (off && !copies.length) { toast('These doors and windows are already here: paste them on another floor'); return; }
+    const r = pasteLoose(clip.loose, doc.elements);
+    copies = [...copies, ...r.out]; missed = r.missed;
+    if (!copies.length) { toast('No wall here runs through those doors and windows: nothing pasted'); return; }
+  }
   if (!copies.length) return;
   if (prefs.tool !== 'select') setTool('select');
   commit([...doc.elements, ...copies]);
@@ -5473,7 +5510,8 @@ function pasteClip() {
   copies.forEach((c) => selection.add(c.id));
   renderOptions(); requestRender();
   const n = copies.filter((e) => e.type !== 'opening').length;
-  toast(`Pasted ${n} item${n === 1 ? '' : 's'}${off ? ' (set off from the originals)' : ' in the same spot'}`);
+  const nl = copies.filter((e) => e.type === 'opening' && !copies.some((c) => c.id === e.wallId)).length;
+  toast(`Pasted ${n + nl} item${n + nl === 1 ? '' : 's'}${off ? ' (set off from the originals)' : ' in the same spot'}${missed ? `; ${missed} left out (no wall there)` : ''}`);
 }
 
 function deleteSelection() {
@@ -7034,7 +7072,7 @@ function renderOptionsBar() {
       }
       if (!sel.length) {
         selectMore = false;
-        if (clip) button(`Paste (${clip.els.filter((e) => e.type !== 'opening').length})`, pasteClip, 'primary');
+        if (clip) button(`Paste (${clip.els.filter((e) => e.type !== 'opening').length + (clip.loose || []).length})`, pasteClip, 'primary');
         seg([['box', 'Box'], ['lasso', 'Lasso']], () => (prefs.lasso ? 'lasso' : 'box'), (v) => { prefs.lasso = v === 'lasso'; savePrefs(); renderOptions(); });
         button('Clean up joints', cleanupJoints);
         if (doc && doc.elements.some((e) => e.type === 'wall')) {
@@ -7189,6 +7227,7 @@ function renderOptionsBar() {
       label(sel.length === 1 ? `1 ${names[sel[0].type]}` : `${sel.length} items`);
       button('Delete', deleteSelection, 'danger');
       button('Move…', openMovePanel);
+      if (types.size === 1 && types.has('opening')) button('Copy', copySelection);
       if (!(types.size === 1 && types.has('opening'))) {
         button('Duplicate', duplicateSelection);
         button('Repeat…', openRepeatPanel);
@@ -7244,6 +7283,18 @@ function renderOptionsBar() {
         seg(dimMeasureItems(dimPoints(dm)), () => dimMeasureOf(dm), (v) => setDimMeasure(dm.id, v));
         button('Add points', () => { selection.clear(); startDimEdit(dm.id, 'add'); });
         button('Notes', () => { selection.clear(); startDimEdit(dm.id, 'note'); });
+      }
+      // several doors and windows: their heights set together
+      if (sel.length > 1 && types.size === 1 && types.has('opening')) {
+        const askN = (q, cur, fn) => { const a = prompt(q, formatInches(cur)); const n = a == null ? null : parseLength(a); if (n && n > 0) fn(n); };
+        const heads = new Set(sel.map((e) => e.head ?? (e.kind === 'window' || e.kind === 'cased' ? 84 : 80)));
+        const hd = [...heads][0];
+        button(heads.size === 1 ? `Head ${formatInches(hd)}…` : 'Head (mixed)…', () => askN(`Head height above the floor, for all ${sel.length}`, hd, (n) => updateSelected((e) => (e.kind === 'window' && n <= (e.sill ?? 36) + 6 ? e : { ...e, head: n }))));
+        const wins = sel.filter((e) => e.kind === 'window');
+        if (wins.length) {
+          const hs = new Set(wins.map((e) => (e.head ?? 84) - (e.sill ?? 36))), wh = [...hs][0];
+          button(hs.size === 1 ? `Window height ${formatInches(wh)}…` : 'Window height (mixed)…', () => askN(`Window height, for all ${wins.length} windows`, wh, (n) => updateSelected((e) => (e.kind === 'window' && n < (e.head ?? 84) ? { ...e, sill: (e.head ?? 84) - n } : e))));
+        }
       }
       if (sel.length === 1 && sel[0].type === 'opening') {
         const op = sel[0];
