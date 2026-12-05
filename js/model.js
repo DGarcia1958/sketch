@@ -273,6 +273,7 @@ export function hitDistance(el, p, byId) {
   if (el.type === 'dim') { const g = dimGeom(el); return closestOnPolyline(p, [g.p1, g.p2]).d; }
   if (el.type === 'text') { const q = textCorners(el); return pointInPolygon(p, q) ? 0 : closestOnPolyline(p, [...q, q[0]]).d; }
   if (el.type === 'furn') { const q = pieceOutline(el); return pointInPolygon(p, q) ? 0 : closestOnPolyline(p, [...q, q[0]]).d; }
+  if (el.type === 'stair') { const q = stairGeom(el).outline; return pointInPolygon(p, q) ? 0 : closestOnPolyline(p, [...q, q[0]]).d; }
   if (el.type === 'area') return pointInPolygon(p, el.pts) ? 0 : closestOnPolyline(p, [...el.pts, el.pts[0]]).d;
   if (el.type === 'zone' || el.type === 'roof' || el.type === 'patio') return closestOnPolyline(p, [...el.pts, el.pts[0]]).d; // (by its outline)
   if (el.type === 'scalebar') { const g = scaleBarGeom(el); return p[0] >= el.p[0] && p[0] <= el.p[0] + g.w && p[1] >= el.p[1] + g.y0 && p[1] <= el.p[1] + g.y1 ? 0 : Infinity; }
@@ -286,6 +287,43 @@ function sideOf(p, g, el) {
   return el.flipS ? -s : s;
 }
 
+// ---------- stairs ----------
+// A straight stair: p is the middle of its bottom riser, angle the way it climbs, w its width.
+// rise (floor to floor) is kept up to date by the app from the floor levels; the risers divide
+// it evenly, as many as keep each one at or under maxRiser (or el.risers, when set).
+export function stairGeom(el) {
+  const rise = el.rise > 0 ? el.rise : 108, tread = el.tread > 0 ? el.tread : 10.5, maxR = el.maxRiser > 0 ? el.maxRiser : 7.75;
+  const n = el.risers > 1 ? Math.round(el.risers) : Math.max(2, Math.ceil(rise / maxR - 1e-6));
+  const rh = rise / n, treads = n - 1, run = treads * tread, hw = (el.w > 0 ? el.w : 36) / 2;
+  const u = [Math.cos(el.angle || 0), Math.sin(el.angle || 0)], r = [-u[1], u[0]];
+  const at = (s, x) => [el.p[0] + u[0] * s + r[0] * x, el.p[1] + u[1] * s + r[1] * x];
+  const outline = [at(0, -hw), at(run, -hw), at(run, hw), at(0, hw)];
+  // the break line: where it crosses the middle of the run (el.brk, or about 4' up), and how far it
+  // slants (it runs from brk - sl on the left side to brk + sl on the right, going up)
+  const brkAuto = Math.max(tread, Math.min(run - tread, (Math.floor(48 / rh) + 0.5) * tread));
+  const brk = treads >= 2 ? Math.max(tread * 0.5, Math.min(run - tread * 0.5, el.brk > 0 ? el.brk : brkAuto)) : null;
+  const sl = hw * 0.35;
+  // (the stair's underside, for walls under it: a slope about 10" below the nosings)
+  const under = (s) => Math.max(0, rh + (s * rh) / tread - 10);
+  // a plan point in the stair's own terms: s along the run, x across (left side negative)
+  const local = (q) => { const d = [q[0] - el.p[0], q[1] - el.p[1]]; return [d[0] * u[0] + d[1] * u[1], d[0] * r[0] + d[1] * r[1]]; };
+  return { rise, tread, n, rh, treads, run, hw, u, r, at, outline, brk, sl, under, local };
+}
+// Walls marked "Under stair" (they rise only to the stair's underside): the stair over plan point q,
+// if any (beside it counts: a wall along its side, within its thickness and a little).
+export function stairOver(w, stairs, q) {
+  for (const st of stairs) {
+    const g = stairGeom(st), [a, x] = g.local(q), pad = (w.thick || 6) / 2 + 2;
+    if (a >= -0.5 && a <= g.run + 0.5 && Math.abs(x) <= g.hw + pad) return { st, g, s: a, x };
+  }
+  return null;
+}
+// the stair's own words: "15 risers @ 7.20", 14 treads @ 10½", run 12'-3""
+export function stairSummary(el, fmt) {
+  const g = stairGeom(el);
+  return `${g.n} risers @ ${g.rh.toFixed(2)}", ${g.treads} treads @ ${fmt(g.tread)}, run ${fmt(g.run)}`;
+}
+
 // ---------- bounds & transforms ----------
 export function elementBounds(el, byId) {
   let pts, pad = 0;
@@ -296,6 +334,7 @@ export function elementBounds(el, byId) {
   else if (el.type === 'dim') { const g = dimGeom(el); pts = [...dimPoints(el), g.p1, g.p2]; }
   else if (el.type === 'text') pts = textCorners(el);
   else if (el.type === 'furn') pts = pieceOutline(el);
+  else if (el.type === 'stair') pts = stairGeom(el).outline;
   else if (el.type === 'area' || el.type === 'zone' || el.type === 'patio') pts = el.pts;
   else if (el.type === 'roof') { pts = el.pts; pad = (el.overhang || 0) + 2; }
   else if (el.type === 'spot') { pts = [el.p, [el.p[0] + 48, el.p[1] - 13]]; pad = 6; } // (and its note)
@@ -347,7 +386,7 @@ export function transformElement(el, f) {
     return { ...el, pts: el.pts.map(mapPt), ...(el.skel ? { skel: el.skel.map(mapPt) } : {}), ...(earth ? { earth } : {}) };
   }
   if (el.type === 'fill') return { ...el, pts: el.pts.map(mapPt), seed: f(el.seed), holes: (el.holes || []).map((h) => h.map(mapPt)) };
-  if (el.type === 'text' || el.type === 'furn') {
+  if (el.type === 'text' || el.type === 'furn' || el.type === 'stair') {
     // position follows the point; rotation follows how the map turns a unit step
     const a0 = el.angle || 0;
     const p = f(el.p), q = f(add(el.p, [Math.cos(a0), Math.sin(a0)]));

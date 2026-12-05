@@ -8,7 +8,7 @@ import {
 } from './render.js';
 import {
   wallCenter, wallPieces, openingsByWall, dimGeom, dimPoints, cumLengths, arcPosition, openingGeom, subPolyline, textCorners, cleanOrphans, hitDistance, pointInPolygon, pointInFill,
-  elementBounds, unionBounds, transformElement, translateFn, rotateFn, uprightText, textUpsideDown, elevHook, scaleHook, planRefMatrix,
+  elementBounds, unionBounds, transformElement, translateFn, rotateFn, uprightText, textUpsideDown, elevHook, scaleHook, planRefMatrix, stairGeom, stairSummary,
 } from './model.js';
 import { computeRoom } from './fill.js';
 import { roofGeometry, edgeKind, roofPlanLines, setRoofWalls } from './roof.js';
@@ -56,7 +56,7 @@ function palEntry(key) {
 // ---------- preferences (per device) ----------
 const prefs = Object.assign({
   tool: 'line', mode: 'straight', style: 'pencil', joints: 'precise',
-  weight: 'medium', arrows: 'none', dash: 'solid', wallThick: 6, wallJust: 'center',
+  weight: 'medium', arrows: 'none', dash: 'solid', wallThick: 6, wallJust: 'center', stairW: 36, stairTread: 10.5, stairMaxRiser: 7.75, stairEnd: 'bottom', stairJust: 'center',
   fillTarget: 'room', fillColor: 'yellow', fillTexture: 'none', fillTexAngle: 0, customColors: [], stretchFree: false, stretchLock: true, stretchShape: 'lasso', stretchAdd: false, rectKind: 'wall', textH: 9, textBold: false, furnItem: 'Chair', lastDoc: null,
   export: { paper: 'tabloid', orient: 'landscape', scale: '1/4', style: 'white', grid: false, title: true },
 }, JSON.parse(localStorage.getItem('sketch-prefs') || '{}'));
@@ -306,6 +306,7 @@ function render() {
   if (lenEdit) placeLenBox();
   if (rectEdit) placeRectBox();
   // (Export: the picked sheet's own floor, or the roof plan)
+  syncStairs(doc);
   const els = preview || (prefs.tool === 'export' ? sheetElements(curSheet()) : doc.elements);
   // Export preview in White: black lines on white, as it will print
   const exporting = prefs.tool === 'export';
@@ -349,6 +350,8 @@ function render() {
   const seeThrough = !exporting && !refTop && prefs.showRefs !== false ? fillsOverRefs(els) : null;
   drawElements(ctx, els, {
     seeThrough,
+    stairsAbove: curFloor().roof ? [] : stairsComingUp(doc),
+    noMarks: exporting,
     scale: exporting ? 96 / (lineFactor(pL.R, prefs.export.lines) * pL.R) : v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, dimmed: erasing,
     hideSpots: prefs.showSpots === false && !groundPick,
     hideSlopes: prefs.showSlopes === false,
@@ -768,8 +771,8 @@ function drawSelection(els) {
     } else if (el.type === 'line') {
       pathPolyline(H2, el.pts, false);
       H2.lineCap = 'round'; H2.lineWidth = ((LINE_WEIGHTS[el.weight] || 2) + 8) / s; H2.stroke(); H2.lineCap = 'butt';
-    } else if (el.type === 'text' || el.type === 'furn' || el.type === 'area') {
-      const q = el.type === 'text' ? textCorners(el) : el.type === 'area' ? areaNoteBox(el, 2) : pieceOutline(el);
+    } else if (el.type === 'text' || el.type === 'furn' || el.type === 'area' || el.type === 'stair') {
+      const q = el.type === 'text' ? textCorners(el) : el.type === 'area' ? areaNoteBox(el, 2) : el.type === 'stair' ? stairGeom(el).outline : pieceOutline(el);
       pathPolyline(H2, [...q, q[0]], true); H2.lineWidth = 6 / s; H2.stroke();
     } else if (el.type === 'dim') {
       const g = dimGeom(el);
@@ -918,6 +921,7 @@ let dimMeasure = 'auto';      // Dimension tool: how the string being picked mea
 let dimEdit = null;          // an existing string being changed: { id, mode: 'add' | 'note', seg? (the segment picked for its note) }
 let dimLast = null;           // and the dimension just made or slid (its measuring is offered in the bar)
 let dimChain = [];             // Dimension tool: points tapped so far for a dimension string
+let stairDrag = null;          // Stair tool: { a: where it was tapped, el: the stair as dragged so far }
 let rectDrag = null;           // Rectangle tool: { a, b } corners while dragging
 let trimCut = null;            // Trim tool: first cut { id, P (world point) }
 const selection = new Set();
@@ -1190,7 +1194,7 @@ function pruneSelection() {
   if (prefs.tool === 'select') renderOptions();
 }
 
-const PRIORITY = { opening: 0, dim: 0.5, text: 0.6, area: 0.6, furn: 0.8, line: 1, elev: 1.5, wall: 2, roof: 2.8, zone: 2.9, spot: 0.7, flmark: 0.7, fill: 3, patio: 2.95, planref: 3.3 };
+const PRIORITY = { opening: 0, dim: 0.5, text: 0.6, area: 0.6, furn: 0.8, stair: 0.85, line: 1, elev: 1.5, wall: 2, roof: 2.8, zone: 2.9, spot: 0.7, flmark: 0.7, fill: 3, patio: 2.95, planref: 3.3 };
 // The box around an area's note on the drawing (only when it is shown there).
 const AREA_LABEL_H = 7;
 function areaNoteBox(el, pad = 0) {
@@ -1262,6 +1266,14 @@ function selectionHandles(els) {
         const g = openingGeom(el, w), L = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1;
         el.mull.v.forEach((m, k) => { const t = mullionAlong(m, g.width); out.push({ id, mull: k, p: [g.a[0] + ((g.b[0] - g.a[0]) * t) / L, g.a[1] + ((g.b[1] - g.a[1]) * t) / L] }); });
       }
+      continue;
+    }
+    // a stair on its own: a handle at each corner and the middle of each end; dragging one moves the
+    // whole stair, that point snapping (to a landing's edge, a wall's face or corner)
+    if (el && el.type === 'stair' && selection.size === 1) {
+      const g = stairGeom(el);
+      for (const sa of [0, g.run]) for (const x of [-g.hw, 0, g.hw]) out.push({ id, stairPt: [sa, x], p: g.at(sa, x) });
+      if (g.brk != null) out.push({ id, stairBrk: true, p: g.at(g.brk, 0) }); // (its break line: slide it along the run)
       continue;
     }
     // a Library piece on its own: pull handles at its sides and corners
@@ -1435,6 +1447,9 @@ canvas.addEventListener('pointerdown', (e) => {
       tapStart = { sp: [sx, sy], wp };
       break;
     }
+    case 'stair':
+      stairDrag = { a: freeHeld ? wp : dimSnap(wp), el: null };
+      break;
     case 'rect': {
       const a = rectSnap(wp);
       rectDrag = { a, b: a };
@@ -1557,6 +1572,10 @@ function onPointerMove(e) {
       const a0 = doc.elements.find((x) => x.id === areaDrag.id);
       if (a0) areaDrag.d = [q[0] - a0.pts[areaDrag.idx][0], q[1] - a0.pts[areaDrag.idx][1]];
       preview = doc.elements.map((x) => (x.id === areaDrag.id ? { ...x, pts: x.pts.map((p, i) => (i === areaDrag.idx ? q : p)) } : x));
+    } else if (prefs.tool === 'stair' && stairDrag) {
+      stairDrag.el = stairFrom(stairDrag.a, wp);
+      preview = stairDrag.el ? [...doc.elements, stairDrag.el] : null;
+      stairDrag.text = stairDrag.el ? stairSummary(stairDrag.el, formatInches) : null;
     } else if (prefs.tool === 'rect' && rectDrag) {
       rectDrag.b = rectSnap(wp);
     } else if (prefs.tool === 'stretch' && drag) {
@@ -1576,7 +1595,7 @@ function onPointerMove(e) {
   }
   {
     const d = moveDeltaNow(), [x, y] = localXY(e);
-    moveReadout = d ? { d, at: [x, y] } : drag && (drag.kind === 'wallTop' || drag.kind === 'mull' || drag.kind === 'fsize' || drag.kind === 'repeat') ? moveReadout : null;
+    moveReadout = d ? { d, at: [x, y] } : stairDrag && stairDrag.text ? { text: stairDrag.text, at: [x, y] } : drag && (drag.kind === 'wallTop' || drag.kind === 'mull' || drag.kind === 'fsize' || drag.kind === 'repeat' || drag.kind === 'stairBrk') ? moveReadout : null;
     if (live && (prefs.tool === 'line' || prefs.tool === 'wall')) liveLength([x, y]);
   }
   requestRender();
@@ -1697,6 +1716,11 @@ function endPointer(e, cancelled) {
       else if (prefs.tool === 'roof') roofTap(wp0);
       else if (prefs.tool === 'ceiling') ceilTap(wp0);
       else areaTap(wp0);
+      break;
+    }
+    case 'stair': {
+      const sd = stairDrag; stairDrag = null; preview = null;
+      if (!cancelled && sd && sd.el) { commit([...doc.elements, sd.el]); toast(`Stair: ${stairSummary(sd.el, formatInches)}`, 4000); }
       break;
     }
     case 'rect': {
@@ -1927,7 +1951,7 @@ function finishStroke(raw) {
   const just = result.reversed && prefs.wallJust !== 'center' ? (prefs.wallJust === 'left' ? 'right' : 'left') : prefs.wallJust;
   const skel = result.skel ? syncSkel(result.skel, result.pts) : null;
   const el = prefs.tool === 'wall'
-    ? { id: uid(), type: 'wall', pts: result.pts, thick: prefs.wallThick, just, sketch: result.sketch, ...(skel ? { skel } : {}), ...(result.curve ? { curve: true } : {}), ...(prefs.wallPartial ? { partial: true, h: prefs.partialH || 42 } : {}) }
+    ? { id: uid(), type: 'wall', pts: result.pts, thick: prefs.wallThick, just, sketch: result.sketch, ...(skel ? { skel } : {}), ...(result.curve ? { curve: true } : {}), ...(prefs.wallUnder ? { under: true } : prefs.wallPartial ? { partial: true, h: prefs.partialH || 42 } : {}) }
     : {
       id: uid(), type: 'line', pts: result.pts, weight: prefs.weight, sketch: result.sketch, ...(skel ? { skel } : {}), ...(result.curve ? { curve: true } : {}),
       arrowStart: prefs.arrows === 'start' || prefs.arrows === 'both',
@@ -3643,6 +3667,8 @@ function startSelectDrag(wp, sp) {
   const h = handleAt(sp);
   if (h && h.mull != null) { drag = { kind: 'mull', id: h.id, k: h.mull }; return; }
   if (h && h.fsize) { drag = { kind: 'fsize', id: h.id, s: h.fsize }; return; }
+  if (h && h.stairPt) { drag = { kind: 'stairMove', id: h.id, pt: h.stairPt }; return; }
+  if (h && h.stairBrk) { drag = { kind: 'stairBrk', id: h.id }; return; }
   if (h && h.poly) {
     // a level's corner (or a new one, pulled from the middle of an edge)
     const el = byIdMap().get(h.id);
@@ -3741,6 +3767,25 @@ function moveSelectDrag(wp, sp) {
     drag.moved = true;
     preview = els.map((x) => (x.id === op.id ? { ...x, mull: { ...x.mull, v: x.mull.v.map((q, k) => (k === drag.k ? m : q)) } } : x));
     moveReadout = { text: `${formatInches(even ? even.at : t)} from the end${even ? ` · ${even.n} equal panes` : ''}`, at: toScreen(wp) };
+    return;
+  }
+  if (drag.kind === 'stairBrk') {
+    const el = els.find((x) => x.id === drag.id);
+    if (!el) return;
+    const g = stairGeom(el);
+    let a = g.local(wp)[0];
+    a = Math.max(g.tread * 0.5, Math.min(g.run - g.tread * 0.5, freeHeld ? a : Math.round(a)));
+    drag.moved = true;
+    preview = els.map((x) => (x.id === el.id ? { ...x, brk: a } : x));
+    moveReadout = { text: `Break ${formatInches(a)} along the run, ${formatInches(Math.round(g.rh * (1 + a / g.tread)))} above the floor`, at: toScreen(wp) };
+    return;
+  }
+  if (drag.kind === 'stairMove') {
+    const el = els.find((x) => x.id === drag.id);
+    if (!el) return;
+    const q = freeHeld ? wp : dimSnap(wp), P0 = stairGeom(el).at(drag.pt[0], drag.pt[1]);
+    drag.moved = true;
+    preview = els.map((x) => (x.id === el.id ? { ...x, p: [x.p[0] + q[0] - P0[0], x.p[1] + q[1] - P0[1]] } : x));
     return;
   }
   if (drag.kind === 'fsize') {
@@ -3881,7 +3926,7 @@ function endSelectDrag(cancelled) {
     toast(`${rp.total} in all, ${formatInches(rp.sp)} apart (Undo to take the copies back)`);
     return;
   }
-  if (d.kind === 'mull' || d.kind === 'fsize') {
+  if (d.kind === 'mull' || d.kind === 'fsize' || d.kind === 'stairMove' || d.kind === 'stairBrk') {
     const p = preview; preview = null; moveReadout = null;
     if (!cancelled && d.moved && p) commit(p);
     renderOptions(); requestRender();
@@ -4838,6 +4883,48 @@ function siteOf(d) {
     roofs: d.elements.filter((e) => e.type === 'roof'),
     patios: d.elements.filter((e) => e.type === 'patio'),
   };
+}
+// Stairs: each climbs from its own floor to the next floor up (or, with none above, its ceiling).
+function stairRiseOn(d, fid) {
+  const fl = (d.floors || []).find((f) => f.id === fid) || (d.floors || [])[0];
+  if (!fl) return 108;
+  const lv = fl.level || 0;
+  const above = d.floors.filter((f) => !f.roof && (f.level || 0) > lv + 0.5).sort((a, b) => a.level - b.level)[0];
+  return above ? above.level - lv : fl.height > 0 ? fl.height : 108;
+}
+// (their rise follows the floor levels: brought up to date before drawing and before 3D)
+function syncStairs(d) {
+  if (!d || !d.floors) return;
+  const fix = (els, fid) => { for (const e of els || []) if (e.type === 'stair') { const r = stairRiseOn(d, fid); if (e.rise !== r) e.rise = r; } };
+  fix(d.elements, d.curFloor);
+  for (const f of d.floors) if (f.id !== d.curFloor) fix(d.floorEls && d.floorEls[f.id], f.id);
+}
+// stairs on the floors below that come up to this one (their opening is drawn here)
+function stairsComingUp(d) {
+  if (!d || !d.floors || d.floors.length < 2) return [];
+  const me = (d.floors.find((f) => f.id === d.curFloor) || {}).level || 0;
+  return d.floors.filter((f) => f.id !== d.curFloor && !f.roof).flatMap((f) => ((d.floorEls && d.floorEls[f.id]) || []).filter((e) => e.type === 'stair' && e.p && Math.abs((f.level || 0) + (e.rise || 108) - me) < 3));
+}
+// The stair being placed: a is where the tap began, b where the Pencil is. The stroke runs along the
+// stair's left edge, centre or right edge (as dragged); from the bottom it's dragged the way it goes
+// up, from the top (at a landing) the way it goes down.
+function stairFrom(a, b) {
+  const v = [b[0] - a[0], b[1] - a[1]], L = Math.hypot(v[0], v[1]);
+  if (L * doc.view.scale < 14) return null;
+  let d = [v[0] / L, v[1] / L];
+  if (!freeHeld) {
+    let best = null, bd = -2;
+    for (const u of repeatDirs()) { const c = u[0] * d[0] + u[1] * d[1]; if (c > bd) { bd = c; best = u; } }
+    if (bd > Math.cos((10 * Math.PI) / 180)) d = best;
+    else { const t = Math.round((Math.atan2(d[1], d[0]) * 180) / Math.PI) * (Math.PI / 180); d = [Math.cos(t), Math.sin(t)]; }
+  }
+  const top = prefs.stairEnd === 'top', up = top ? [-d[0], -d[1]] : d;
+  const w = prefs.stairW || 36, R = [-d[1], d[0]];
+  const off = prefs.stairJust === 'left' ? w / 2 : prefs.stairJust === 'right' ? -w / 2 : 0;
+  const c = [a[0] + R[0] * off, a[1] + R[1] * off];
+  const el = { id: uid(), type: 'stair', p: c, angle: Math.atan2(up[1], up[0]), w, tread: prefs.stairTread || 10.5, maxRiser: prefs.stairMaxRiser || 7.75, rise: stairRiseOn(doc, doc.curFloor) };
+  if (top) { const run = stairGeom(el).run; el.p = [c[0] - up[0] * run, c[1] - up[1] * run]; }
+  return el;
 }
 function syncLevelsLabel() {
   if (!doc) return;
@@ -6050,7 +6137,7 @@ function setTool(t) {
   if (t !== 'opening') pendingCut = null;
   pendingDoor = null; $('#banner').hidden = true;
   dimChain = [];
-  rectDrag = null; trimCut = null;
+  rectDrag = null; trimCut = null; stairDrag = null;
   areaPts = []; areaDrag = null; furnHover = null;
   if (textEdit) closeTextEditor();
   hideChooser();
@@ -6102,8 +6189,9 @@ const TOOL_POPS = {
       section('The stroke you draw is the wall\'s face (as you draw it)').seg([['right', 'Left face'], ['center', 'Centerline'], ['left', 'Right face']],
         () => prefs.wallJust, (v) => { prefs.wallJust = v; savePrefs(); renderOptions(); });
       // full height (cut by the plan), or a partial-height wall seen from above
-      section('Height').seg([['full', 'Full height'], ['partial', 'Partial height']], () => (prefs.wallPartial ? 'partial' : 'full'), (v) => { prefs.wallPartial = v === 'partial'; savePrefs(); renderOptions(); });
-      if (prefs.wallPartial) {
+      // (Under stair: it rises only to the underside of the stair over it, and the plan shows it past the stair's break line)
+      section('Height').seg([['full', 'Full height'], ['partial', 'Partial height'], ['under', 'Under stair']], () => (prefs.wallUnder ? 'under' : prefs.wallPartial ? 'partial' : 'full'), (v) => { prefs.wallPartial = v === 'partial'; prefs.wallUnder = v === 'under'; savePrefs(); renderOptions(); });
+      if (prefs.wallPartial && !prefs.wallUnder) {
         const hs = [30, 36, 42, 48];
         section('Height above floor').seg([...hs.map((n) => [String(n), formatInches(n)]), ['custom', hs.includes(prefs.partialH || 42) ? 'Custom…' : `Custom ${formatInches(prefs.partialH)}`]], () => (hs.includes(prefs.partialH || 42) ? String(prefs.partialH || 42) : 'custom'), (v) => {
           if (v === 'custom') { const a = prompt('Height above the floor', formatInches(prefs.partialH || 42)); const n = a == null ? null : parseLength(a); if (n > 0) prefs.partialH = n; }
@@ -6114,7 +6202,7 @@ const TOOL_POPS = {
       // how heavy every wall's outline is drawn (on screen and in exports)
       section('Outline (all walls)').seg([['light', 'Light'], ['normal', 'Normal'], ['bold', 'Bold']], () => prefs.wallWeight || 'normal', (v) => { prefs.wallWeight = v; savePrefs(); exportReady = null; renderOptions(); requestRender(); });
     },
-    summary: () => `${formatInches(prefs.wallThick)} · ${prefs.wallJust === 'right' ? 'Left face' : prefs.wallJust === 'left' ? 'Right face' : 'Centerline'}${prefs.wallPartial ? ` · partial ${formatInches(prefs.partialH || 42)}` : ''}`,
+    summary: () => `${formatInches(prefs.wallThick)} · ${prefs.wallJust === 'right' ? 'Left face' : prefs.wallJust === 'left' ? 'Right face' : 'Centerline'}${prefs.wallUnder ? ' · under stair' : ''}${!prefs.wallUnder && prefs.wallPartial ? ` · partial ${formatInches(prefs.partialH || 42)}` : ''}`,
   },
   rect: {
     title: 'Rectangle',
@@ -6856,6 +6944,19 @@ function renderOptionsBar() {
         : `${S.scale === 'fit' ? 'Whole drawing, fitted to the page' : 'Drag to slide the sheet over the drawing; tap another sheet to set it up'}${E.title ? ' · drag the title block to the bottom or right' : ''}`);
       break;
     }
+    case 'stair': {
+      const num = (key, what, dflt) => button(`${what} ${formatInches(prefs[key] || dflt)}…`, () => {
+        const a = prompt(what, formatInches(prefs[key] || dflt)); const n = a == null ? null : parseLength(a);
+        if (n > 0) { prefs[key] = n; savePrefs(); } renderOptions();
+      });
+      label('Start at');
+      seg([['bottom', 'Bottom'], ['top', 'Top']], () => prefs.stairEnd || 'bottom', (v) => { prefs.stairEnd = v; savePrefs(); renderOptions(); });
+      seg([['left', 'Left edge'], ['center', 'Center'], ['right', 'Right edge']], () => prefs.stairJust || 'center', (v) => { prefs.stairJust = v; savePrefs(); renderOptions(); });
+      num('stairW', 'Width', 36); num('stairTread', 'Tread', 10.5); num('stairMaxRiser', 'Max riser', 7.75);
+      const rise = stairRiseOn(doc, doc.curFloor);
+      label(`${prefs.stairEnd === 'top' ? 'Tap the top edge (at the landing) and drag the way it goes down' : 'Tap where the bottom step starts and drag the way it goes up'} · ${formatInches(rise)} floor to floor`);
+      break;
+    }
     case 'furn':
       button(`${(findItem(prefs.furnItem) || {}).name || prefs.furnItem} ▾`, openFurnPanel, 'primary');
       label('Tap to place. Use Select to move, rotate or resize.');
@@ -7292,7 +7393,7 @@ function renderOptionsBar() {
         label('Reshape it in the Area tool');
         break;
       }
-      const names = { wall: 'wall', line: 'line', opening: 'opening', fill: 'fill', text: 'note', furn: 'piece', dim: 'dimension', area: 'area note', scalebar: 'scale', roof: 'roof', zone: 'level zone', spot: 'ground spot', flmark: 'floor level marker', elev: 'elevation', planref: 'reference plan' };
+      const names = { wall: 'wall', line: 'line', opening: 'opening', fill: 'fill', text: 'note', furn: 'piece', stair: 'stair', dim: 'dimension', area: 'area note', scalebar: 'scale', roof: 'roof', zone: 'level zone', spot: 'ground spot', flmark: 'floor level marker', elev: 'elevation', planref: 'reference plan' };
       label(sel.length === 1 ? `1 ${names[sel[0].type]}` : `${sel.length} items`);
       button('Delete', deleteSelection, 'danger');
       button('Move…', openMovePanel);
@@ -7315,8 +7416,8 @@ function renderOptionsBar() {
         });
       }
       if (types.size === 1 && types.has('wall')) {
-        const all = sel.every((x) => x.partial), none = sel.every((x) => !x.partial);
-        seg([['full', 'Full height'], ['partial', 'Partial']], () => (all ? 'partial' : none ? 'full' : ''), (v) => updateSelected((x) => { const c = { ...x }; if (v === 'partial') { c.partial = true; c.h = x.h > 0 ? x.h : prefs.partialH || 42; } else { delete c.partial; delete c.h; } return c; }));
+        const kindOf = (x) => (x.under ? 'under' : x.partial ? 'partial' : 'full'), k0 = kindOf(sel[0]), same = sel.every((x) => kindOf(x) === k0);
+        seg([['full', 'Full height'], ['partial', 'Partial'], ['under', 'Under stair']], () => (same ? k0 : ''), (v) => updateSelected((x) => { const c = { ...x }; delete c.under; if (v === 'partial') { c.partial = true; c.h = x.h > 0 ? x.h : prefs.partialH || 42; } else { delete c.partial; delete c.h; if (v === 'under') c.under = true; } return c; }));
       }
       if (sel.length === 1 && types.has('wall')) {
         const w = sel[0];
@@ -7419,6 +7520,27 @@ function renderOptionsBar() {
         button('Edit text…', () => openTextEditor({ ...t }), 'primary');
         seg([['5', 'XS'], ['6', 'S'], ['9', 'M'], ['12', 'L'], ['18', 'XL']], () => String(t.h), (v) => updateSelected((e) => ({ ...e, h: +v })));
         button(t.bold ? 'Bold ✓' : 'Bold', () => updateSelected((e) => ({ ...e, bold: !e.bold })));
+      }
+      if (sel.length === 1 && sel[0].type === 'stair') {
+        const st = sel[0];
+        label(`Stair: ${stairSummary(st, formatInches)}`);
+        const num = (key, what, dflt) => button(`${what} ${formatInches(st[key] || dflt)}…`, () => {
+          const a = prompt(what, formatInches(st[key] || dflt)); const n = a == null ? null : parseLength(a);
+          if (n > 0) updateSelected((e) => ({ ...e, [key]: n }));
+        });
+        num('w', 'Width', 36); num('tread', 'Tread', 10.5); num('maxRiser', 'Max riser', 7.75);
+        button(st.risers ? `Risers ${st.risers}…` : 'Risers (auto)…', () => {
+          const a = prompt('How many risers? (empty: as many as keep each one under the max riser)', st.risers ? String(st.risers) : '');
+          if (a == null) return;
+          const n = parseInt(a, 10);
+          updateSelected((e) => { const o = { ...e }; if (n > 1) o.risers = n; else delete o.risers; return o; });
+        });
+        // (the same footprint, climbing the other way)
+        button('Reverse', () => updateSelected((e) => { const g = stairGeom(e); const o = { ...e, p: g.at(g.run, 0), angle: (e.angle || 0) + Math.PI }; delete o.brk; [o.brkL, o.brkR] = [e.brkR, e.brkL]; return o; }));
+        // the break line: across the walls beside the stair too, on either side (as you go up)
+        button(st.brkL ? 'Break across left wall ✓' : 'Break across left wall', () => updateSelected((e) => ({ ...e, brkL: !e.brkL })));
+        button(st.brkR ? 'Break across right wall ✓' : 'Break across right wall', () => updateSelected((e) => ({ ...e, brkR: !e.brkR })));
+        label('Drag a corner or end to move it (it snaps); drag the middle handle to slide the break line');
       }
       if (sel.length === 1 && sel[0].type === 'furn') {
         const f = sel[0];
@@ -7811,7 +7933,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveN
 // ---------- 3D view ----------
 // (full screen, or beside the plan: there it follows the plan as you draw)
 view3d = create3DView($('#view3d'), {
-  getSite: () => { if (!doc) return null; ensureFloors(doc); setRoofWalls(planWalls()); return siteOf(doc); },
+  getSite: () => { if (!doc) return null; ensureFloors(doc); syncStairs(doc); setRoofWalls(planWalls()); return siteOf(doc); },
   getKey: () => doc && doc.elements,
   onMode: (m) => { document.body.classList.toggle('v3-full', m === 'full'); document.body.classList.toggle('v3-split', m === 'split'); },
   toast: (t) => toast(t),

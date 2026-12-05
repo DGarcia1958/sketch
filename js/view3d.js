@@ -6,7 +6,7 @@
 //   stand there at eye height; drag to look round; pinch to step forward or back.
 // Plan points (x, y) with y down the page become model points (x, -y, z), z up, so north stays north.
 
-import { wallCenter, wallPieces, openingsByWall, openingGeom } from './model.js';
+import { wallCenter, wallPieces, openingsByWall, openingGeom, stairGeom } from './model.js';
 import { closestOnPolyline, offsetPolyline } from './geom.js';
 import { prepareWalls, preparePartialWalls } from './render.js';
 import { heightRules, wallTopAt, floorFootprint } from './elevation.js';
@@ -48,7 +48,7 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
     return [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
   };
   const topAt = (w, p) => { const bot = baseAt(w, p); return wallTopAt(HR, w, p, dirAt(w, p), bot, bot + tallOf(w)); };
-  const varying = roofs.length > 0 || floors.some((f) => f.elements.some((e) => e.type === 'ceiling'));
+  const varying = roofs.length > 0 || floors.some((f) => f.elements.some((e) => e.type === 'ceiling' || (e.type === 'wall' && e.under)));
 
   const pos = [], nrm = [], mat = [];
   let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
@@ -139,13 +139,27 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
     }
   }
 
+  // stairs: a solid step for each tread, closed in down to the floor it starts on
+  for (const f of floors) for (const el of f.elements) {
+    if (el.type !== 'stair' || !el.p) continue;
+    const g = stairGeom(el), base = f.level || 0;
+    const box = (s0, s1, zb, zt) => {
+      const c = [g.at(s0, -g.hw), g.at(s1, -g.hw), g.at(s1, g.hw), g.at(s0, g.hw)];
+      for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; quad(P3(c[i], zb), P3(c[j], zb), P3(c[j], zt), P3(c[i], zt), MAT.wall); }
+      quad(...c.map((q) => P3(q, zt)), MAT.wall); quad(...c.map((q) => P3(q, zb)), MAT.wall);
+    };
+    for (let k = 0; k < g.treads; k++) box(k * g.tread, (k + 1) * g.tread, base, base + (k + 1) * g.rh);
+  }
+
   // the floor of each upper storey: a slab under everything inside its walls, from its level down to
   // the ceiling of the floor below (at least an inch, at most a foot thick)
   const ground0 = Math.min(...floors.map((f) => f.level || 0));
   for (const f of floors) {
     const lv = f.level || 0;
     if (lv <= ground0 + 1) continue;
-    const fp = floorFootprint(f.elements);
+    // (the stairs coming up to it: open over their whole run)
+    const holes = floors.flatMap((g) => g.elements.filter((e) => e.type === 'stair' && e.p && Math.abs((g.level || 0) + stairGeom(e).rise - lv) < 3).map((e) => stairGeom(e).outline));
+    const fp = floorFootprint(f.elements, holes);
     if (!fp) continue;
     const below = floors.filter((g) => (g.level || 0) < lv).reduce((a, g) => (!a || g.level > a.level ? g : a), null);
     const belowTop = below ? (below.level || 0) + (below.height > 0 ? below.height : H) : lv - 12;

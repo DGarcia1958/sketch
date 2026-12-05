@@ -5,7 +5,7 @@
 //   doors: head at 6'-8", with a frame line and a knob on the latch side
 //   windows: 3'-0" sill to 7'-0" head: the frame, and a light line 2" inside it for the one fixed
 //     sash; mullions drawn across later become pairs of light lines that break where they cross
-import { wallCenter, openingGeom, uprightText } from './model.js';
+import { wallCenter, openingGeom, uprightText, stairOver } from './model.js';
 import { closestOnPolyline, offsetPolyline } from './geom.js';
 import { measureText } from './font.js';
 import { windowShape, doorShape } from './estyles.js';
@@ -122,6 +122,8 @@ export const DEFAULT_LOOK = {
 // centers: wall id -> centreline; floorOfId: element id -> its floor ({ level, height, elements }).
 export function heightRules(roofs, floors, centers, floorOfId) {
   const HR = rulesFor(roofs, floors, centers, floorOfId);
+  // stairs, by floor (walls marked "Under stair" stop at the underside of the one over them)
+  HR.stairsOf = new Map(floors.map((f) => [f, f.elements.filter((x) => x.type === 'stair' && x.p)]));
   // With floors stacked: where a floor above covers a wall (stands on it), the wall stops at its own
   // floor's ceiling instead of carrying on up to a roof (the roof is the upper floor's).
   if (floors.length > 1 && roofs.length) {
@@ -136,7 +138,7 @@ export function heightRules(roofs, floors, centers, floorOfId) {
 // wall bodies (doors and windows ignored, small gaps at corners bridged) are marked, the
 // outside is flooded in from the edges, and what's left is the floor.
 // -> { contains(p), rects: [[x0, y0, x1, y1]] } (plan inches), or null without walls.
-export function floorFootprint(elements) {
+export function floorFootprint(elements, holes = []) {
   const segs = [];
   for (const w of elements) {
     if (w.type !== 'wall' || !w.pts || w.pts.length < 2) continue;
@@ -173,7 +175,11 @@ export function floorFootprint(elements) {
   }
   const inside = (i, j) => i >= 0 && j >= 0 && i < nx && j < ny && g[j * nx + i] !== 2;
   // (the slab stops just inside the walls' outer faces, not at the bridging margin)
-  const slab = (i, j) => inside(i, j) && (g[j * nx + i] === 0 || core[j * nx + i] === 1);
+  // (holes: stair openings, cut out of the slab)
+  const inHole = (q) => holes.some((P) => { let c = false; for (let a = 0, b = P.length - 1; a < P.length; b = a++) { if ((P[a][1] > q[1]) !== (P[b][1] > q[1]) && q[0] < ((P[b][0] - P[a][0]) * (q[1] - P[a][1])) / (P[b][1] - P[a][1]) + P[a][0]) c = !c; } return c; });
+  const hole = holes.length ? new Uint8Array(nx * ny) : null;
+  if (hole) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (inHole([X0 + (i + 0.5) * cell, Y0 + (j + 0.5) * cell])) hole[j * nx + i] = 1;
+  const slab = (i, j) => inside(i, j) && (g[j * nx + i] === 0 || core[j * nx + i] === 1) && !(hole && hole[j * nx + i]);
   // the floor as rectangles: runs along each row, stacked where the next rows repeat them
   const rects = [], open = new Map();
   for (let j = 0; j <= ny; j++) {
@@ -281,6 +287,10 @@ function rulesFor(roofs, floors, centers, floorOfId) {
 // its own top without roofs or ceilings).
 export function wallTopAt(HR, w, p, u, bot, top) {
   const { roofs, floors, centers, floorOfId, anyCeil, shortTop, parapetTopAlong, bearsRoof, roofTopAt, ceilingOver } = HR;
+  if (w.under && HR.stairsOf) {
+    const hit = stairOver(w, HR.stairsOf.get(floorOfId.get(w.id) || floors[0]) || [], p);
+    if (hit) return bot + hit.g.under(Math.max(0, Math.min(hit.g.run, hit.s)));
+  }
   if (w.h > 0 || w.partial || (!roofs.length && !anyCeil)) return top;
   if (HR.coveredAbove && HR.coveredAbove(floorOfId.get(w.id) || floors[0], p)) return wallTopAt(HR.noRoof, w, p, u, bot, top);
   if (roofs.length) {
