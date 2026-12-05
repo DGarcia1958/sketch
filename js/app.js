@@ -3422,6 +3422,31 @@ function hslToRgb(h, sat, l) {
   return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
 }
 const picker = { h: 45, s: 80, l: 60, a: 0.35, done: null, kind: 'room' };
+// Any CSS color as the wheel's hue, saturation, lightness (0–100) and opacity
+function cssToHsla(c) {
+  if (!c) return null;
+  // (an hsl color, as custom colors are kept, is taken exactly)
+  const m = /^hsla?\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%\s*(?:,\s*([\d.]+))?\s*\)$/.exec(c.trim());
+  if (m) return { h: +m[1], s: +m[2], l: +m[3], a: m[4] != null ? +m[4] : 1 };
+  const g = (cssToHsla.g ||= document.createElement('canvas').getContext('2d'));
+  g.fillStyle = '#000'; g.fillStyle = c;
+  const v = g.fillStyle;
+  let r, gr, b, a = 1;
+  const hex = /^#([0-9a-f]{6})$/i.exec(v), rgba = /^rgba?\(([^)]+)\)$/.exec(v);
+  if (hex) { const n = parseInt(hex[1], 16); r = n >> 16; gr = (n >> 8) & 255; b = n & 255; }
+  else if (rgba) { const p = rgba[1].split(',').map((x) => parseFloat(x)); [r, gr, b] = p; if (p.length > 3) a = p[3]; }
+  else return null;
+  r /= 255; gr /= 255; b /= 255;
+  const mx = Math.max(r, gr, b), mn = Math.min(r, gr, b), l = (mx + mn) / 2;
+  let h = 0, sat = 0;
+  if (mx !== mn) {
+    const d = mx - mn;
+    sat = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    h = mx === r ? (gr - b) / d + (gr < b ? 6 : 0) : mx === gr ? (b - r) / d + 2 : (r - gr) / d + 4;
+    h *= 60;
+  }
+  return { h, s: Math.round(sat * 100), l: Math.round(l * 100), a: Math.round(a * 100) / 100 };
+}
 function openColorPicker(kind, done) {
   picker.kind = kind; picker.done = done;
   // opens on the last color used for this kind of fill
@@ -3488,6 +3513,22 @@ function syncPicker(redrawWheel) {
   $('#cp-light').addEventListener('input', (e) => { picker.l = +e.target.value; syncPicker(false); });
   $('#cp-alpha').addEventListener('input', (e) => { picker.a = +e.target.value / 100; syncPicker(false); });
   $('#cp-cancel').addEventListener('click', () => { $('#color-panel').hidden = true; });
+  // Match: tap a filled wall or room; the wheel takes on its color and opacity (kept for next time),
+  // to use as it is or adjust, then Use color, here or on another floor
+  $('#cp-match').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const kind = picker.kind, done = picker.done;
+    $('#color-panel').hidden = true;
+    matchPick = { what: 'color', colorOnly: true, raw: true, use: (c) => {
+      const hsla = cssToHsla(c);
+      if (!hsla) { toast('That color can’t be picked up'); return; }
+      Object.assign(picker, hsla);
+      prefs.lastPick = { ...(prefs.lastPick || {}), [kind]: hsla }; savePrefs();
+      picker.kind = kind; picker.done = done;
+      syncPicker(true); $('#color-panel').hidden = false;
+    } };
+    toast('Tap a filled wall or room: the wheel takes on its color', 4000);
+  });
   $('#cp-use').addEventListener('click', () => {
     const key = `c:${Math.round(picker.h)},${Math.round(picker.s)},${picker.l},${picker.a}`;
     prefs.customColors = [key, ...prefs.customColors.filter((k) => k !== key)].slice(0, 6);
@@ -5327,6 +5368,7 @@ function doMatch(wp) {
     const f = w ? null : [...doc.elements].reverse().find((e) => e.type === 'fill' && (e.color || e.texture) && pointInFill(wp, e));
     // (a fill with only a texture, no color, matches as no color plus its texture)
     if (m.colorOnly && f && !f.color) { toast('That fill has a floor but no color'); renderOptions(); return; }
+    if (m.raw) { const c = w ? w.fill : f && f.color; if (!c) { toast(w || f ? 'That fill has no color' : 'No filled room or wall there'); renderOptions(); return; } m.use(c); toast('Color matched: set it as it is or adjust it, then Use color'); renderOptions(); return; }
     const key = f && !f.color && f.texture ? 'none' : colorKey(w ? w.fill : f && f.color);
     if (!key) { toast(w || f ? 'That color can’t be picked up' : 'No filled room or wall there'); renderOptions(); return; }
     m.use(key, f || w);
