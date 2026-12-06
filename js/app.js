@@ -1250,7 +1250,7 @@ function hitCandidates(p, tolPx = 10) {
 
 // Vertices that can be dragged on selected lines/walls.
 // Levels drawn as outlines, reshaped by their corners
-const LEVEL_SHAPES = new Set(['patio', 'zone', 'roof']);
+const LEVEL_SHAPES = new Set(['patio', 'zone', 'roof', 'void']);
 // A corner added to an outline, after corner i (in the middle of edge i), or corner k taken out: the edges'
 // own settings (a roof's eaves and gables, a patio's high edge) stay with their edges.
 function polyInsert(el, i) {
@@ -7100,7 +7100,7 @@ function renderOptionsBar() {
         button('Undo corner', () => { ceilPts.pop(); renderOptions(); requestRender(); });
         button('Cancel', () => { ceilPts = []; renderOptions(); requestRender(); });
       } else if (doc.elements.some((e) => e.id === ceilPick && e.type === 'void')) {
-        label('Open to below');
+        label('Open to below · to move its corners, use Select and tap its outline');
         button('Delete', () => { commit(doc.elements.filter((e) => e.id !== ceilPick)); ceilPick = null; renderOptions(); requestRender(); }, 'danger');
         button('Done', () => { ceilPick = null; renderOptions(); requestRender(); });
       } else if (cur) {
