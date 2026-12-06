@@ -128,7 +128,8 @@ export function heightRules(roofs, floors, centers, floorOfId) {
   // floor's ceiling instead of carrying on up to a roof (the roof is the upper floor's).
   if (floors.length > 1 && roofs.length) {
     const prints = new Map(floors.map((f) => [f, floorFootprint(f.elements)]));
-    HR.coveredAbove = (fl, p) => floors.some((g) => (g.level || 0) > (fl.level || 0) && prints.get(g) && prints.get(g).contains(p));
+    // (the level of the lowest floor over p, above fl's own; null where nothing stands over it)
+    HR.coveredAbove = (fl, p) => { let lv = null; for (const g of floors) if ((g.level || 0) > (fl.level || 0) && prints.get(g) && prints.get(g).contains(p) && (lv == null || g.level < lv)) lv = g.level || 0; return lv; };
     HR.noRoof = rulesFor([], floors, centers, floorOfId);
   }
   return HR;
@@ -173,7 +174,12 @@ export function floorFootprint(elements, holes = []) {
     if (k >= nx) stack.push(k - nx);
     if (k < nx * (ny - 1)) stack.push(k + nx);
   }
-  const inside = (i, j) => i >= 0 && j >= 0 && i < nx && j < ny && g[j * nx + i] !== 2;
+  // ("Open to below" areas on this floor: no floor there, so nothing stands on what's under them)
+  const voids = elements.filter((e) => e.type === 'void' && e.pts && e.pts.length >= 3).map((e) => e.pts);
+  const inPolys = (q, list) => list.some((P) => { let c = false; for (let a = 0, b = P.length - 1; a < P.length; b = a++) { if ((P[a][1] > q[1]) !== (P[b][1] > q[1]) && q[0] < ((P[b][0] - P[a][0]) * (q[1] - P[a][1])) / (P[b][1] - P[a][1]) + P[a][0]) c = !c; } return c; });
+  const voidCell = voids.length ? new Uint8Array(nx * ny) : null;
+  if (voidCell) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (inPolys([X0 + (i + 0.5) * cell, Y0 + (j + 0.5) * cell], voids)) voidCell[j * nx + i] = 1;
+  const inside = (i, j) => i >= 0 && j >= 0 && i < nx && j < ny && g[j * nx + i] !== 2 && !(voidCell && voidCell[j * nx + i]);
   // (the slab stops just inside the walls' outer faces, not at the bridging margin)
   // (holes: stair openings, cut out of the slab)
   const inHole = (q) => holes.some((P) => { let c = false; for (let a = 0, b = P.length - 1; a < P.length; b = a++) { if ((P[a][1] > q[1]) !== (P[b][1] > q[1]) && q[0] < ((P[b][0] - P[a][0]) * (q[1] - P[a][1])) / (P[b][1] - P[a][1]) + P[a][0]) c = !c; } return c; });
@@ -292,7 +298,8 @@ export function wallTopAt(HR, w, p, u, bot, top) {
     if (hit) return bot + hit.g.under(Math.max(0, Math.min(hit.g.run, hit.s)));
   }
   if (w.h > 0 || w.partial || (!roofs.length && !anyCeil)) return top;
-  if (HR.coveredAbove && HR.coveredAbove(floorOfId.get(w.id) || floors[0], p)) return wallTopAt(HR.noRoof, w, p, u, bot, top);
+  // under a floor above: up through its structure to that floor (so an outside wall runs on unbroken)
+  { const lv = HR.coveredAbove ? HR.coveredAbove(floorOfId.get(w.id) || floors[0], p) : null; if (lv != null) return Math.max(lv, wallTopAt(HR.noRoof, w, p, u, bot, top)); }
   if (roofs.length) {
     const st = shortTop(w);
     if (st != null) return st;

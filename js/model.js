@@ -275,7 +275,7 @@ export function hitDistance(el, p, byId) {
   if (el.type === 'furn') { const q = pieceOutline(el); return pointInPolygon(p, q) ? 0 : closestOnPolyline(p, [...q, q[0]]).d; }
   if (el.type === 'stair') { const q = stairGeom(el).outline; return pointInPolygon(p, q) ? 0 : closestOnPolyline(p, [...q, q[0]]).d; }
   if (el.type === 'area') return pointInPolygon(p, el.pts) ? 0 : closestOnPolyline(p, [...el.pts, el.pts[0]]).d;
-  if (el.type === 'zone' || el.type === 'roof' || el.type === 'patio') return closestOnPolyline(p, [...el.pts, el.pts[0]]).d; // (by its outline)
+  if (el.type === 'zone' || el.type === 'roof' || el.type === 'patio' || el.type === 'void') return closestOnPolyline(p, [...el.pts, el.pts[0]]).d; // (by its outline)
   if (el.type === 'scalebar') { const g = scaleBarGeom(el); return p[0] >= el.p[0] && p[0] <= el.p[0] + g.w && p[1] >= el.p[1] + g.y0 && p[1] <= el.p[1] + g.y1 ? 0 : Infinity; }
   if (el.type === 'flmark' && p[0] >= el.p[0] && p[0] <= el.p[0] + 50 && p[1] >= el.p[1] - 10 && p[1] <= el.p[1] + 4) return 0; // (its FF note)
   if (el.type === 'spot' && p[0] >= el.p[0] && p[0] <= el.p[0] + 48 && p[1] >= el.p[1] - 13 && p[1] <= el.p[1] - 3) return 0; // (its GR note)
@@ -335,7 +335,7 @@ export function elementBounds(el, byId) {
   else if (el.type === 'text') pts = textCorners(el);
   else if (el.type === 'furn') pts = pieceOutline(el);
   else if (el.type === 'stair') pts = stairGeom(el).outline;
-  else if (el.type === 'area' || el.type === 'zone' || el.type === 'patio') pts = el.pts;
+  else if (el.type === 'area' || el.type === 'zone' || el.type === 'patio' || el.type === 'void') pts = el.pts;
   else if (el.type === 'roof') { pts = el.pts; pad = (el.overhang || 0) + 2; }
   else if (el.type === 'spot') { pts = [el.p, [el.p[0] + 48, el.p[1] - 13]]; pad = 6; } // (and its note)
   else if (el.type === 'flmark') { pts = [el.p, [el.p[0] + 50, el.p[1] - 8]]; pad = 6; } // (and its note)
@@ -393,7 +393,7 @@ export function transformElement(el, f) {
     return { ...el, p, angle: Math.atan2(q[1] - p[1], q[0] - p[0]) };
   }
   if (el.type === 'patio') return { ...el, pts: el.pts.map(mapPt), ...(el.mark ? { mark: mapPt(el.mark) } : {}) };
-  if (el.type === 'area' || el.type === 'zone') return { ...el, pts: el.pts.map(mapPt) };
+  if (el.type === 'area' || el.type === 'zone' || el.type === 'void') return { ...el, pts: el.pts.map(mapPt) };
   if (el.type === 'scalebar') return { ...el, p: f(el.p) }; // (it stays level)
   if (el.type === 'spot' || el.type === 'flmark') return { ...el, p: f(el.p) };
   if (el.type === 'elev' || el.type === 'planref') {

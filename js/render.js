@@ -816,6 +816,7 @@ export function drawElements(ctx, elements, opts) {
   }
   L.restore();
 
+  drawVoids(L, elements, s, inkFor);
   hideUnderStairWalls(L, elements);
   const saz = opts.lineArrowScale || opts.arrowScale || opts.annoScale || s;
   drawStairs(L, elements, s, inkFor, saz);
@@ -1173,6 +1174,21 @@ function stairArrow(ctx, el, g, from, dir, end, word, s, az) {
   strokeText(ctx, word, { h });
   ctx.restore();
   ctx.restore();
+}
+// "Open to below" areas: their outline, light, and a light X across them (corner to corner of
+// the box around them, kept inside)
+function drawVoids(ctx, elements, s, inkFor) {
+  for (const v of elements) {
+    if (v.type !== 'void' || !v.pts || v.pts.length < 3) continue;
+    const P = v.pts;
+    ctx.save();
+    ctx.strokeStyle = inkFor(v.id); ctx.lineWidth = 0.8 / s; ctx.globalAlpha *= 0.75; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); for (const q of P.slice(1)) ctx.lineTo(q[0], q[1]); ctx.closePath();
+    ctx.stroke(); ctx.clip();
+    const xs = P.map((q) => q[0]), ys = P.map((q) => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.moveTo(x1, y0); ctx.lineTo(x0, y1); ctx.stroke();
+    ctx.restore();
+  }
 }
 // how far past a stair's side its break line carries on, across a wall there: a little past that
 // wall's far face, where the break crosses it (side -1: left going up, 1: right). Any wall along the side
