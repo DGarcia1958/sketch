@@ -37,6 +37,7 @@ export const CATALOG = [
   { group: 'Bath', items: [
     { kind: 'toilet', name: 'Toilet', w: 20, d: 28 },
     { kind: 'lav', name: 'Bath sink', w: 20, d: 17 },
+    { kind: 'pedlav', name: 'Pedestal lav', w: 22, d: 18 },
     { kind: 'tub', name: 'Tub', w: 60, d: 30 },
     { kind: 'shower', name: 'Shower', w: 36, d: 36 },
     { kind: 'showerneo', name: 'Corner shower (neo-angle)', w: 38, d: 38 },
@@ -350,6 +351,17 @@ export function drawPiece(ctx, kind, w, d) {
       rr(ctx, x0, y0, w, d, 2);
       ellipse(ctx, 0, 1, w * 0.34, d * 0.3);
       break;
+    case 'pedlav': {
+      // against the wall: a straight back with short square ends, its front a broad curve; an oval
+      // bowl and the faucet behind it
+      const k = d * 0.25;
+      ctx.moveTo(x0, y0); ctx.lineTo(x0 + w, y0); ctx.lineTo(x0 + w, y0 + k);
+      ctx.bezierCurveTo(x0 + w, y0 + d * 0.9, x0 + w * 0.78, y0 + d, 0, y0 + d);
+      ctx.bezierCurveTo(x0 + w * 0.22, y0 + d, x0, y0 + d * 0.9, x0, y0 + k); ctx.closePath();
+      ellipse(ctx, 0, y0 + d * 0.58, w * 0.32, d * 0.3);
+      ellipse(ctx, 0, y0 + d * 0.14, 1.2, 1.2);
+      break;
+    }
     case 'tub':
       rr(ctx, x0, y0, w, d, 3);
       rr(ctx, x0 + 3, y0 + 3, w - 6, d - 6, 10);
