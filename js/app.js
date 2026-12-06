@@ -312,6 +312,7 @@ function render() {
   const v = doc.view;
   if (lenEdit) placeLenBox();
   if (rectEdit) placeRectBox();
+  if (circEdit) placeCircBox();
   // (Export: the picked sheet's own floor, or the roof plan)
   syncStairs(doc);
   const els = preview || (prefs.tool === 'export' ? sheetElements(curSheet()) : doc.elements);
@@ -523,6 +524,29 @@ function render() {
     const extra = 22 / v.scale;
     if (x1 - x0 > 0.5) drawDim(ctx, { a: [x0, y0], b: [x1, y0], off: extra }, v.scale, COLORS.select);
     if (y1 - y0 > 0.5) drawDim(ctx, { a: [x1, y0], b: [x1, y1], off: extra }, v.scale, COLORS.select);
+  }
+  // Circle being dragged: its outline, the radius, and its diameter
+  if (circDrag && circDrag.r > 0) {
+    const { c, r } = circDrag;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.5 / v.scale;
+    ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = COLORS.select; ctx.beginPath(); ctx.arc(c[0], c[1], 3 / v.scale, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    drawDim(ctx, { a: [c[0] - r, c[1]], b: [c[0] + r, c[1]], off: r + 22 / v.scale }, v.scale, COLORS.select);
+  }
+  // Oval being dragged: its box, faint, the oval in it, and its sizes
+  if (ovalDrag && ovalDrag.a[0] !== ovalDrag.b[0] && ovalDrag.a[1] !== ovalDrag.b[1]) {
+    const [a, b] = [ovalDrag.a, ovalDrag.b];
+    const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1 / v.scale; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.5 / v.scale;
+    ctx.beginPath(); ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+    const extra = 22 / v.scale;
+    drawDim(ctx, { a: [x0, y0], b: [x1, y0], off: extra }, v.scale, COLORS.select);
+    drawDim(ctx, { a: [x1, y0], b: [x1, y1], off: extra }, v.scale, COLORS.select);
   }
   // Floor pattern being lined up: where it starts
   if (texPick && texPick.origin) {
@@ -935,6 +959,8 @@ let dimLast = null;           // and the dimension just made or slid (its measur
 let dimChain = [];             // Dimension tool: points tapped so far for a dimension string
 let stairDrag = null;          // Stair tool: { a: where it was tapped, el: the stair as dragged so far }
 let rectDrag = null;           // Rectangle tool: { a, b } corners while dragging
+let circDrag = null;           // Circle (Line tool): { c, r } centre and radius while dragging
+let ovalDrag = null;           // Oval (Line tool): { a, b } corners of its box while dragging
 let trimCut = null;            // Trim tool: first cut { id, P (world point) }
 const selection = new Set();
 const ERASE_PX = 12;
@@ -1467,6 +1493,14 @@ canvas.addEventListener('pointerdown', (e) => {
       rectDrag = { a, b: a };
       break;
     }
+    case 'oval': {
+      const a = freeHeld ? wp : snapPoint(wp, buildSnapCtx(null, 'line'), { grid: true }).point;
+      ovalDrag = { a, b: a };
+      break;
+    }
+    case 'circle':
+      circDrag = { c: freeHeld ? wp : snapPoint(wp, buildSnapCtx(null, 'line'), { grid: true }).point, r: 0 };
+      break;
     default:
       if (prefs.tool === 'dim' && !dimChain.length && !dimEdit) {
         const hit = doc.elements.filter((x) => x.type === 'dim').find((x) => hitDistance(x, wp) <= 12 / doc.view.scale);
@@ -1590,6 +1624,12 @@ function onPointerMove(e) {
       stairDrag.text = stairDrag.el ? stairSummary(stairDrag.el, formatInches) : null;
     } else if (prefs.tool === 'rect' && rectDrag) {
       rectDrag.b = rectSnap(wp);
+    } else if (prefs.tool === 'oval' && ovalDrag) {
+      ovalDrag.b = freeHeld ? wp : snapPoint(wp, buildSnapCtx(null, 'line'), { grid: true }).point;
+    } else if (prefs.tool === 'circle' && circDrag) {
+      // (the radius in whole inches, or half inches when zoomed well in; type the exact size after)
+      const st = doc.view.scale > 8 ? 0.5 : 1;
+      circDrag.r = Math.round(dist(circDrag.c, wp) / st) * st;
     } else if (prefs.tool === 'stretch' && drag) {
       if (drag.kind === 'stretchBox') { drag.cur = wp; if (drag.lasso) drag.path.push(wp); }
       else {
@@ -1738,6 +1778,16 @@ function endPointer(e, cancelled) {
     case 'rect': {
       const r = rectDrag; rectDrag = null;
       if (!cancelled && r) finishRect(r.a, r.b);
+      break;
+    }
+    case 'oval': {
+      const o = ovalDrag; ovalDrag = null;
+      if (!cancelled && o) finishOval(o.a, o.b);
+      break;
+    }
+    case 'circle': {
+      const r = circDrag; circDrag = null;
+      if (!cancelled && r) finishCircle(r.c, r.r);
       break;
     }
     case 'fill':
@@ -2597,6 +2647,89 @@ function finishRect(a, b) {
   commit([...doc.elements, wall ? faceWall(el) : el]);
   openRectBox(el.id, a, b);
 }
+
+// ---------- circle and oval (Line tool) ----------
+// Each is a closed line of short straight pieces (fine enough to read as round at any size),
+// marked circle: true or oval: true so its size can be set again.
+// (c: centre, rx along u, ry square to it; u: its long direction, [1, 0] unless turned)
+function ovalPts(c, rx, ry, u = [1, 0]) {
+  const n = 4 * Math.ceil(Math.max(48, Math.min(180, Math.round(Math.max(rx, ry) * 1.5))) / 4); // (a multiple of 4: a point at each end of the width and depth)
+  const w = [-u[1], u[0]], out = [];
+  for (let i = 0; i < n; i++) { const t = (i / n) * Math.PI * 2, x = rx * Math.cos(t), y = ry * Math.sin(t); out.push([c[0] + u[0] * x + w[0] * y, c[1] + u[1] * x + w[1] * y]); }
+  out.push([out[0][0], out[0][1]]);
+  return out;
+}
+const circlePts = (c, r) => ovalPts(c, r, r);
+// its centre and sizes, from its points (so it follows any move or turn): u along the width
+function shapeOf(el) {
+  const P = el.pts.slice(0, -1), c = [P.reduce((s, q) => s + q[0], 0) / P.length, P.reduce((s, q) => s + q[1], 0) / P.length];
+  if (el.circle) return { c, rx: P.reduce((s, q) => s + dist(c, q), 0) / P.length, u: [1, 0] };
+  // (an oval's points run from the end of its width (index 0) a quarter of the way round to the end of its depth)
+  const p0 = P[0], p1 = P[Math.round(P.length / 4) % P.length], rx = dist(c, p0), ry = dist(c, p1);
+  return { c, rx, ry, u: rx > 1e-6 ? [(p0[0] - c[0]) / rx, (p0[1] - c[1]) / rx] : [1, 0] };
+}
+function finishCircle(c, r) {
+  if (r * doc.view.scale < 4) return;
+  const el = { id: uid(), type: 'line', pts: circlePts(c, r), circle: true, weight: prefs.weight, sketch: false, ...(prefs.dash !== 'solid' ? { dash: prefs.dash } : {}) };
+  commit([...doc.elements, el]);
+  openCircBox(el.id);
+}
+function finishOval(a, b) {
+  const w = Math.abs(b[0] - a[0]), d = Math.abs(b[1] - a[1]);
+  if (w * doc.view.scale < 8 || d * doc.view.scale < 8) return;
+  const el = { id: uid(), type: 'line', pts: ovalPts([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], w / 2, d / 2), oval: true, weight: prefs.weight, sketch: false, ...(prefs.dash !== 'solid' ? { dash: prefs.dash } : {}) };
+  commit([...doc.elements, el]);
+  openCircBox(el.id);
+}
+// the size box, under the shape: a circle's diameter, or an oval's width × depth; type, Return
+let circEdit = null; // { id }
+const circBox = document.createElement('div');
+circBox.id = 'circ-box'; circBox.hidden = true;
+circBox.innerHTML = '<span class="l1">Diameter</span><input type="text" inputmode="text" autocomplete="off" autocorrect="off" spellcheck="false"><span class="l2">× Depth</span><input type="text" inputmode="text" autocomplete="off" autocorrect="off" spellcheck="false"><button class="btn">Set</button>';
+document.body.append(circBox);
+const [circD, circD2] = circBox.querySelectorAll('input');
+circBox.addEventListener('pointerdown', (e) => e.stopPropagation());
+function closeCircBox() { circEdit = null; circBox.hidden = true; circD.blur(); circD2.blur(); }
+const q4 = (n) => formatInches(Math.round(n * 4) / 4);
+function openCircBox(id) {
+  const el = doc.elements.find((x) => x.id === id);
+  if (!el) return;
+  circEdit = { id };
+  const o = shapeOf(el), oval = !el.circle;
+  circBox.querySelector('.l1').textContent = oval ? 'Width' : 'Diameter';
+  circBox.querySelector('.l2').hidden = circD2.hidden = !oval;
+  circD.value = q4(o.rx * 2);
+  if (oval) circD2.value = q4(o.ry * 2);
+  circBox.hidden = false;
+  placeCircBox();
+}
+function placeCircBox() {
+  if (!circEdit) return;
+  const el = doc.elements.find((x) => x.id === circEdit.id);
+  if (!el) { closeCircBox(); return; }
+  const ys = el.pts.map((q) => q[1]), xs = el.pts.map((q) => q[0]);
+  const m = toScreen([(Math.min(...xs) + Math.max(...xs)) / 2, Math.max(...ys)]);
+  const rc = canvas.getBoundingClientRect();
+  circBox.style.left = `${Math.max(8, Math.min(innerWidth - 400, rc.left + m[0] - 150))}px`;
+  circBox.style.top = `${Math.max(8, Math.min(innerHeight - 60, rc.top + m[1] + 16))}px`;
+}
+function applyCircBox() {
+  if (!circEdit) return;
+  const el = doc.elements.find((x) => x.id === circEdit.id);
+  if (!el) { closeCircBox(); return; }
+  const W = parseLength(circD.value), D = el.circle ? W : parseLength(circD2.value);
+  if (!W || !D || W <= 0 || D <= 0) { toast('Type sizes like 3\'6, 42 or 3\'-6 1/2"'); return; }
+  const o = shapeOf(el);
+  commit(doc.elements.map((x) => (x.id === el.id ? { ...x, pts: ovalPts(o.c, W / 2, D / 2, o.u) } : x)));
+  toast(el.circle ? `Diameter ${formatInches(W)}` : `Set to ${formatInches(W)} × ${formatInches(D)}`);
+  closeCircBox(); requestRender();
+}
+for (const inp of [circD, circD2]) inp.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') { e.preventDefault(); applyCircBox(); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeCircBox(); }
+});
+circBox.querySelector('button').addEventListener('click', (e) => { e.stopPropagation(); applyCircBox(); });
 
 // A wall drawn by its centreline is kept by its outer face (the longer one: outside its turns,
 // round the outside of a room; the left one for a straight run). Its nodes are then on the
@@ -6194,6 +6327,7 @@ function nudgeSelection(dx, dy) {
 function setTool(t) {
   if (lenEdit) closeLenBox();
   if (rectEdit) closeRectBox();
+  if (circEdit) closeCircBox();
   breakPick = null; alignPick = null; repeatPick = null; mirrorPick = null;
   prefs.tool = t; savePrefs();
   texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
@@ -6202,14 +6336,14 @@ function setTool(t) {
   if (t !== 'ceiling') { ceilPts = []; ceilPick = null; ceilLowTap = false; }
   if (t !== 'roof') { roofPts = []; roofPick = null; roofEdge = null; roofMixed = null; roofDrag = null; roofCorner = null; }
   if (t !== 'dim') { dimLast = null; dimMeasure = 'auto'; dimEdit = null; }
-  document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === (t === 'rect' ? (prefs.rectKind === 'line' ? 'line' : 'wall') : t)));
+  document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === (t === 'rect' ? (prefs.rectKind === 'line' ? 'line' : 'wall') : t === 'circle' || t === 'oval' ? 'line' : t)));
   snapMark = null;
   if (t !== 'select') selection.clear();
   if (t !== 'stretch') stretchBox = null;
   if (t !== 'opening') pendingCut = null;
   pendingDoor = null; $('#banner').hidden = true;
   dimChain = [];
-  rectDrag = null; trimCut = null; stairDrag = null;
+  rectDrag = null; circDrag = null; ovalDrag = null; trimCut = null; stairDrag = null;
   areaPts = []; areaDrag = null; furnHover = null;
   if (textEdit) closeTextEditor();
   hideChooser();
@@ -6491,12 +6625,15 @@ document.querySelectorAll('.seg[data-pref]').forEach((el) => {
   bindSeg(el, () => prefs[k], (v) => { prefs[k] = v; savePrefs(); requestRender(); });
 });
 
-// Line and Wall tools: draw Straight, Curve, or a Rectangle (dragged corner to corner)
+// Line and Wall tools: draw Straight, Curve, a Rectangle (dragged corner to corner), or (lines) a Circle or an Oval
 function drawKindSeg(seg, kind) {
-  seg([['straight', 'Straight'], ['curve', 'Curve'], ['rect', 'Rectangle']], () => (prefs.tool === 'rect' ? 'rect' : prefs.lineKind), (v) => {
+  const items = [['straight', 'Straight'], ['curve', 'Curve'], ['rect', 'Rectangle']];
+  if (kind === 'line') items.push(['circle', 'Circle'], ['oval', 'Oval']);
+  seg(items, () => (prefs.tool === 'rect' || prefs.tool === 'circle' || prefs.tool === 'oval' ? prefs.tool : prefs.lineKind), (v) => {
     if (v === 'rect') { prefs.rectKind = kind; savePrefs(); setTool('rect'); return; }
+    if (v === 'circle' || v === 'oval') { setTool(v); return; }
     prefs.lineKind = v; savePrefs();
-    if (prefs.tool === 'rect') setTool(kind); else renderOptions();
+    if (prefs.tool === 'rect' || prefs.tool === 'circle' || prefs.tool === 'oval') setTool(kind); else renderOptions();
   });
 }
 function renderOptions() { renderOptionsBar(); holdDrawingStill(); renderFloatBar(); if (!toolPop.hidden) buildToolPop(); }
@@ -7177,6 +7314,11 @@ function renderOptionsBar() {
       }
       break;
     }
+    case 'circle': case 'oval': // (part of the Line tool)
+      toolPopButton('line', box);
+      drawKindSeg(seg, 'line');
+      label(prefs.tool === 'circle' ? 'Drag from the center out, then type the diameter' : 'Drag from one corner of its box to the opposite one, then type width × depth');
+      break;
     case 'rect': // (part of the Line and Wall tools: a box of lines or of walls)
       toolPopButton(prefs.rectKind === 'line' ? 'line' : 'wall', box);
       drawKindSeg(seg, prefs.rectKind === 'line' ? 'line' : 'wall');
@@ -7525,6 +7667,8 @@ function renderOptionsBar() {
         const as = new Set(sel.map(arrowOf));
         seg(arrowsItems, () => (as.size === 1 ? arrowOf(sel[0]) : ''),
           (v) => updateSelected((e) => ({ ...e, arrowStart: v === 'start' || v === 'both', arrowEnd: v === 'end' || v === 'both' })));
+        if (sel.length === 1 && sel[0].circle) button(`Diameter ${q4(shapeOf(sel[0]).rx * 2)}…`, () => openCircBox(sel[0].id));
+        if (sel.length === 1 && sel[0].oval) { const o = shapeOf(sel[0]); button(`Size ${q4(o.rx * 2)} × ${q4(o.ry * 2)}…`, () => openCircBox(sel[0].id)); }
       }
       if (sel.length === 1 && sel[0].type === 'dim') {
         const dm = sel[0];
