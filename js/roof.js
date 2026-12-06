@@ -291,9 +291,16 @@ export function roofSolids(roofs) {
         out.push({ pts3: [[P[0], P[1], g.zAt(P)], [Q[0], Q[1], g.zAt(Q)], [Q[0], Q[1], g.underAt(Q)], [P[0], P[1], g.underAt(P)]], kind: 'edge', roofId: r.id });
       }
       // soffit: from the edge back to the plate line, along the underside
+      // (in the same pieces as the edge, so along a gable it follows the rake up to the ridge rather
+      // than running level across the end: each piece goes straight back to the plate line)
       if ((r.overhang || 0) > 0) {
-        const pA = l.A, pB = l.B;
-        out.push({ pts3: [[A[0], A[1], g.underAt(A)], [B[0], B[1], g.underAt(B)], [pB[0], pB[1], g.underAt(pB)], [pA[0], pA[1], g.underAt(pA)]], kind: 'soffit', roofId: r.id });
+        const w = sub(l.B, l.A), Lw2 = dot(w, w) || 1;
+        const back = (P) => { const t = Math.max(0, Math.min(1, dot(sub(P, l.A), w) / Lw2)); return [l.A[0] + w[0] * t, l.A[1] + w[1] * t]; };
+        for (let k = 1; k < uniq.length; k++) {
+          const P = [A[0] + v[0] * uniq[k - 1], A[1] + v[1] * uniq[k - 1]], Q = [A[0] + v[0] * uniq[k], A[1] + v[1] * uniq[k]];
+          const pP = back(P), pQ = back(Q);
+          out.push({ pts3: [[P[0], P[1], g.underAt(P)], [Q[0], Q[1], g.underAt(Q)], [pQ[0], pQ[1], g.underAt(pQ)], [pP[0], pP[1], g.underAt(pP)]], kind: 'soffit', roofId: r.id });
+        }
       }
     }
     // a low-slope roof's ceiling is flat, at the highest point of its underside: a parapet band's

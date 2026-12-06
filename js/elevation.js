@@ -196,7 +196,21 @@ export function floorFootprint(elements, holes = []) {
     for (const [key, j0] of open) if (!next.has(key)) { const [a, b] = key.split(',').map(Number); rects.push([X0 + a * cell, Y0 + j0 * cell, X0 + (b + 1) * cell, Y0 + j * cell]); }
     open.clear(); for (const [k, v] of next) open.set(k, v);
   }
-  return { contains: (p) => inside(Math.floor((p[0] - X0) / cell), Math.floor((p[1] - Y0) / cell)), rects };
+  // its edges (around the outside, holes and open-to-below areas): runs where floor meets no floor
+  const edges = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i < nx; i++) {
+    const t = j > 0 && slab(i, j - 1), u = j < ny && slab(i, j);
+    if (t === u) continue;
+    const s = i; while (i + 1 < nx && (j > 0 && slab(i + 1, j - 1)) === t && (j < ny && slab(i + 1, j)) === u) i++;
+    edges.push([X0 + s * cell, Y0 + j * cell, X0 + (i + 1) * cell, Y0 + j * cell]);
+  }
+  for (let i = 0; i <= nx; i++) for (let j = 0; j < ny; j++) {
+    const t = i > 0 && slab(i - 1, j), u = i < nx && slab(i, j);
+    if (t === u) continue;
+    const s = j; while (j + 1 < ny && (i > 0 && slab(i - 1, j + 1)) === t && (i < nx && slab(i, j + 1)) === u) j++;
+    edges.push([X0 + i * cell, Y0 + s * cell, X0 + i * cell, Y0 + (j + 1) * cell]);
+  }
+  return { contains: (p) => inside(Math.floor((p[0] - X0) / cell), Math.floor((p[1] - Y0) / cell)), rects, edges };
 }
 
 function rulesFor(roofs, floors, centers, floorOfId) {

@@ -169,6 +169,8 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
       quad(P3([ax, ay], lv + 0.05), P3([bx, ay], lv + 0.05), P3([bx, by], lv + 0.05), P3([ax, by], lv + 0.05), MAT.ceiling);
       quad(P3([ax, ay], bz), P3([bx, ay], bz), P3([bx, by], bz), P3([ax, by], bz), MAT.ceiling);
     }
+    // (its edges, so it reads as a floor with thickness where it stops: at the stair and open areas)
+    for (const [ax, ay, bx, by] of fp.edges) quad(P3([ax, ay], bz), P3([bx, by], bz), P3([bx, by], lv + 0.05), P3([ax, ay], lv + 0.05), MAT.ceiling);
   }
 
   if (roof) {
