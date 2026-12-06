@@ -2969,25 +2969,37 @@ function dimFrame(pts) {
   if (t[0] < 0) t = [-t[0], -t[1]];
   return [t, [-t[1], t[0]]];
 }
-// A dimension's axis for a way of measuring: 'straight' (point to point), 'u' / 'v' (squared to the building), 'auto'.
+// The directions a dimension can be projected on: the building's two at these points (u, v: see
+// dimFrame), then the base grid's two and the second grid's two, each only if not already there.
+// [[key, dir]]: keys 'u', 'v', 'g0' 'g1' (base grid), 'g2' 'g3' (second grid)
+function dimDirs(pts) {
+  const [u, v] = dimFrame(pts), out = [['u', u], ['v', v]];
+  gridList().forEach((g, i) => {
+    for (const [k, a] of [[`g${i * 2}`, g.angle], [`g${i * 2 + 1}`, g.angle + Math.PI / 2]]) {
+      const d = [Math.cos(a), Math.sin(a)];
+      if (!out.some(([, e]) => Math.abs(e[0] * d[0] + e[1] * d[1]) > 0.999)) out.push([k, d]);
+    }
+  });
+  return out;
+}
+// A dimension's axis for a way of measuring: 'straight' (point to point), a dimDirs key, or 'auto'.
 function dimAxisFor(pts, how) {
   if (how === 'straight') return {};
-  if (how === 'u' || how === 'v') return { axis: dimFrame(pts)[how === 'u' ? 0 : 1] };
+  if (how !== 'auto') { const hit = dimDirs(pts).find(([k]) => k === how); if (hit) return { axis: hit[1] }; }
   return { axis: chainAxis(pts) };
 }
 // Which of those a dimension does now
 function dimMeasureOf(el) {
   if (!el.axis) return 'straight';
-  const [u, v] = dimFrame(dimPoints(el));
   const c = (d) => Math.abs(d[0] * el.axis[0] + d[1] * el.axis[1]);
-  return c(u) > 0.999 ? 'u' : c(v) > 0.999 ? 'v' : 'other';
+  const hit = dimDirs(dimPoints(el)).find(([, d]) => c(d) > 0.999);
+  return hit ? hit[0] : 'other';
 }
-// The choices, each with the length it would give: Straight | Projected ⤡ | Projected ⤢
+// The choices, each with the length it would give: Straight | Projected ⤡ | Projected ⤢ | ↔ | ↕ ...
 function dimMeasureItems(pts) {
-  const fr = dimFrame(pts);
   const glyph = (d) => { let a = (Math.atan2(d[1], d[0]) * 180) / Math.PI; a = ((a % 180) + 180) % 180; return a < 22.5 || a >= 157.5 ? '↔' : a < 67.5 ? '⤡' : a < 112.5 ? '↕' : '⤢'; };
   const len = (ax) => formatInches(Math.round(dimGeom({ pts, ...ax, off: 0 }).len * 4) / 4);
-  return [['straight', `Straight ${len({})}`], ['u', `Projected ${glyph(fr[0])} ${len({ axis: fr[0] })}`], ['v', `Projected ${glyph(fr[1])} ${len({ axis: fr[1] })}`]];
+  return [['straight', `Straight ${len({})}`], ...dimDirs(pts).map(([k, d]) => [k, `Projected ${glyph(d)} ${len({ axis: d })}`])];
 }
 function setDimMeasure(id, how) {
   commit(doc.elements.map((e) => {
