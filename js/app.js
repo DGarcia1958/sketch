@@ -6051,6 +6051,23 @@ canvas.addEventListener('wheel', (e) => {
   requestRender(); scheduleSave();
 }, { passive: false });
 
+// A finger whose lift was never reported (iPadOS can drop it, e.g. while the app is busy) would stay
+// in touches as a ghost: the next pinch then measures from it, and zooms the wrong way. The browser's
+// own count of fingers down is the truth: anything beyond it is dropped (the newest kept).
+function pruneGhostTouches(n) {
+  if (touches.size <= n) return;
+  const keep = [...touches.entries()].slice(-n);
+  touches.clear();
+  for (const [id, t] of keep) touches.set(id, t);
+  if (!touches.size) { gesture = null; tapInfo = null; } else startGesture();
+}
+let fingersDown = 0;
+canvas.addEventListener('touchstart', (e) => { fingersDown = e.touches.length; pruneGhostTouches(e.touches.length); }, { passive: true });
+// (all fingers up: a moment later, so the lifts' own pointer events, a two-finger tap's undo say, come first)
+const allUp = (e) => { fingersDown = e.touches.length; if (!fingersDown) setTimeout(() => { if (!fingersDown) pruneGhostTouches(0); }, 120); };
+canvas.addEventListener('touchend', allUp, { passive: true });
+canvas.addEventListener('touchcancel', allUp, { passive: true });
+
 // Stop Safari's own pinch-zoom of the page.
 ['gesturestart', 'gesturechange', 'gestureend'].forEach((t) => document.addEventListener(t, (e) => e.preventDefault()));
 document.addEventListener('touchmove', (e) => { if (e.target === canvas) e.preventDefault(); }, { passive: false });
