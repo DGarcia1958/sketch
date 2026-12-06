@@ -38,6 +38,7 @@ export const CATALOG = [
     { kind: 'toilet', name: 'Toilet', w: 20, d: 28 },
     { kind: 'lav', name: 'Bath sink', w: 20, d: 17 },
     { kind: 'pedlav', name: 'Pedestal lav', w: 22, d: 18 },
+    { kind: 'ovallav', name: 'Oval drop-in lav', w: 20, d: 17 },
     { kind: 'tub', name: 'Tub', w: 60, d: 30 },
     { kind: 'shower', name: 'Shower', w: 36, d: 36 },
     { kind: 'showerneo', name: 'Corner shower (neo-angle)', w: 38, d: 38 },
@@ -362,6 +363,12 @@ export function drawPiece(ctx, kind, w, d) {
       ellipse(ctx, 0, y0 + d * 0.14, 1.2, 1.2);
       break;
     }
+    case 'ovallav':
+      // set in a counter: the rim and the bowl inside it, a little toward the front (the faucet is on
+      // the counter, not drawn)
+      ellipse(ctx, 0, 0, w / 2, d / 2);
+      ellipse(ctx, 0, d * 0.06, w / 2 - 2, d / 2 - 2.5);
+      break;
     case 'tub':
       rr(ctx, x0, y0, w, d, 3);
       rr(ctx, x0 + 3, y0 + 3, w - 6, d - 6, 10);
