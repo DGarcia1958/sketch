@@ -1175,8 +1175,7 @@ function stairArrow(ctx, el, g, from, dir, end, word, s, az) {
   ctx.restore();
   ctx.restore();
 }
-// "Open to below" areas: their outline, light, and a light X across them (corner to corner of
-// the box around them, kept inside)
+// "Open to below" areas: just their outline, light
 function drawVoids(ctx, elements, s, inkFor) {
   for (const v of elements) {
     if (v.type !== 'void' || !v.pts || v.pts.length < 3) continue;
@@ -1184,9 +1183,7 @@ function drawVoids(ctx, elements, s, inkFor) {
     ctx.save();
     ctx.strokeStyle = inkFor(v.id); ctx.lineWidth = 0.8 / s; ctx.globalAlpha *= 0.75; ctx.lineJoin = 'round';
     ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); for (const q of P.slice(1)) ctx.lineTo(q[0], q[1]); ctx.closePath();
-    ctx.stroke(); ctx.clip();
-    const xs = P.map((q) => q[0]), ys = P.map((q) => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.moveTo(x1, y0); ctx.lineTo(x0, y1); ctx.stroke();
+    ctx.stroke();
     ctx.restore();
   }
 }
