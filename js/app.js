@@ -95,6 +95,11 @@ async function openDoc(d) {
     if (ml >= 120 && d.elements.some((e) => e.type === 'roof' && (e.plate ?? 108) < ml - 120)) d.elements = d.elements.map((e) => (e.type === 'roof' && (e.plate ?? 108) < ml - 120 ? { ...e, plate: (e.plate ?? 108) + ml } : e)); }
   // (roofs traced with a corner tapped twice: the doubled corner kept once)
   if (d.elements.some((e) => e.type === 'roof' && dedupeRoof(e) !== e)) d.elements = d.elements.map((e) => (e.type === 'roof' ? dedupeRoof(e) : e));
+  // (a door or window stored twice in exactly one spot, on any floor: kept once)
+  { let gone = 0;
+    const r = dedupeOpenings(d.elements); d.elements = r.els; gone += r.n;
+    for (const k of Object.keys(d.floorEls || {})) { const q = dedupeOpenings(d.floorEls[k]); d.floorEls[k] = q.els; gone += q.n; }
+    if (gone) setTimeout(() => { scheduleSave(); toast(`Removed ${gone} duplicate door${gone === 1 ? '' : 's'}/window${gone === 1 ? '' : 's'} (each was stored twice in exactly the same spot)`, 6000); }, 0); }
   doc = d;
   curSheetId = null;
   syncLevelsLabel();
@@ -5649,16 +5654,37 @@ function pasteLoose(loose, els) {
   }
   return { out, missed };
 }
+// Two doors or windows in one spot: the same wall, the same kind, the same ends (within ½")
+const sameOpening = (a, b) => a.type === 'opening' && b.type === 'opening' && a.wallId === b.wallId && a.kind === b.kind && Math.abs(a.s0 - b.s0) < 0.5 && Math.abs(a.s1 - b.s1) < 0.5;
+// A list of elements with any door or window stacked exactly on an earlier one taken out
+function dedupeOpenings(els) {
+  if (!els) return { els, n: 0 };
+  const kept = [], byWall = new Map();
+  let n = 0;
+  for (const e of els) {
+    if (e.type === 'opening') {
+      const on = byWall.get(e.wallId) || [];
+      if (on.some((o) => sameOpening(o, e))) { n++; continue; }
+      on.push(e); byWall.set(e.wallId, on);
+    }
+    kept.push(e);
+  }
+  return { els: n ? kept : els, n };
+}
 function pasteClip() {
   if (!clip || !doc) return;
   const here = new Set(doc.elements.map((e) => e.id));
   const off = clip.ids.some((id) => here.has(id)) ? Math.max(doc.grid.snap || 0, 24) : 0;
   let copies = cloneElements(clip.els.filter((e) => e.type !== 'opening'), clip.els, translateFn(off, off));
-  let missed = 0;
+  let missed = 0, dupes = 0;
   if (clip.loose && clip.loose.length) {
     if (off && !copies.length) { toast('These doors and windows are already here: paste them on another floor'); return; }
     const r = pasteLoose(clip.loose, doc.elements);
-    copies = [...copies, ...r.out]; missed = r.missed;
+    // (one already there, in exactly that spot: not pasted again)
+    const fresh = r.out.filter((o) => !doc.elements.some((e) => sameOpening(e, o)));
+    dupes = r.out.length - fresh.length;
+    copies = [...copies, ...fresh]; missed = r.missed;
+    if (!copies.length && dupes) { toast(`Already here: ${dupes === 1 ? 'that door or window is' : 'those doors and windows are'} on these walls in exactly that spot`); return; }
     if (!copies.length) { toast('No wall here runs through those doors and windows: nothing pasted'); return; }
   }
   if (!copies.length) return;
@@ -5669,7 +5695,7 @@ function pasteClip() {
   renderOptions(); requestRender();
   const n = copies.filter((e) => e.type !== 'opening').length;
   const nl = copies.filter((e) => e.type === 'opening' && !copies.some((c) => c.id === e.wallId)).length;
-  toast(`Pasted ${n + nl} item${n + nl === 1 ? '' : 's'}${off ? ' (set off from the originals)' : ' in the same spot'}${missed ? `; ${missed} left out (no wall there)` : ''}`);
+  toast(`Pasted ${n + nl} item${n + nl === 1 ? '' : 's'}${off ? ' (set off from the originals)' : ' in the same spot'}${missed ? `; ${missed} left out (no wall there)` : ''}${dupes ? `; ${dupes} already there, skipped` : ''}`);
 }
 
 function deleteSelection() {
