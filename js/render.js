@@ -826,7 +826,7 @@ export function drawElements(ctx, elements, opts) {
   clearUnderTexts(L, elements);
   drawTexts(L, elements, s, inkFor);
   drawLiveElevations(L, elements, s, inkFor, opts.erasingKeys);
-  drawLevels(L, opts.hideSpots ? elements.filter((e) => e.type !== 'spot') : elements, s, inkFor, opts.hideSlopes);
+  drawLevels(L, opts.hideSpots || opts.hideContours ? elements.filter((e) => !(opts.hideSpots && e.type === 'spot') && !(opts.hideContours && e.type === 'contour')) : elements, s, inkFor, opts.hideSlopes);
   drawScaleBars(L, elements, s, inkFor);
   drawRoofPlan(L, elements, s, inkFor, opts.roofView || 'outline');
   drawAreaLabels(L, elements, s, ink);
@@ -1419,6 +1419,27 @@ function levelTarget(ctx, m, text, s) {
   ctx.restore();
 }
 function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
+  // contour lines: dashed, their level along them (every 50 feet or so), reading upright
+  for (const c of elements) {
+    if (c.type !== 'contour' || !c.pts || c.pts.length < 2) continue;
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = inkFor(c.id); ctx.globalAlpha = 0.9; ctx.lineWidth = 1.2 / s; ctx.setLineDash([12, 6]);
+    pathPolyline(ctx, c.pts, false); ctx.stroke(); ctx.setLineDash([]);
+    const segs = [];
+    let total = 0;
+    for (let i = 0; i + 1 < c.pts.length; i++) { const a = c.pts[i], b = c.pts[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); segs.push({ a, b, L, s0: total }); total += L; }
+    const text = fmtLv((c.z || 0) + planDatum), h = 8, w = measureText(text, h).w;
+    const n = Math.max(1, Math.round(total / 600));
+    for (let k = 0; k < n; k++) {
+      const at = total * (k + 0.5) / n, g = segs.find((q) => at <= q.s0 + q.L) || segs[segs.length - 1];
+      if (!g || g.L < 1e-6) continue;
+      const t = (at - g.s0) / g.L, p = [g.a[0] + (g.b[0] - g.a[0]) * t, g.a[1] + (g.b[1] - g.a[1]) * t];
+      let ang = Math.atan2(g.b[1] - g.a[1], g.b[0] - g.a[0]);
+      if (ang > Math.PI / 2 || ang <= -Math.PI / 2) ang += Math.PI;
+      ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(ang); ctx.translate(-w / 2, -h - 2.5); strokeText(ctx, text, { h }); ctx.restore();
+    }
+    ctx.restore();
+  }
   // floor level markers: FF and the level, where they're put
   for (const f of elements) {
     if (f.type !== 'flmark') continue;

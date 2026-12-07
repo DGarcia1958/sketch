@@ -102,6 +102,7 @@ export function defaultLowEdge(pts, walls) {
 // Ground level at a plan point from the spot elevations (as the elevations work it out: smooth
 // between the spots, each weighted by nearness; with none, flat at the main floor).
 function gradeAt(spots, p) {
+  if (spots && spots.at) return spots.length ? spots.at(p) : null; // (a ground model: contours and spots)
   if (!spots || !spots.length) return null;
   let wsum = 0, zsum = 0;
   for (const s of spots) { const d2 = (s.p[0] - p[0]) ** 2 + (s.p[1] - p[1]) ** 2; if (d2 < 0.01) return s.z; const w = 1 / d2; wsum += w; zsum += w * s.z; }

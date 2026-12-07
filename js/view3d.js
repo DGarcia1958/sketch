@@ -11,6 +11,7 @@ import { closestOnPolyline, offsetPolyline } from './geom.js';
 import { prepareWalls, preparePartialWalls } from './render.js';
 import { heightRules, wallTopAt, floorFootprint } from './elevation.js';
 import { roofSolids, roofGeometry } from './roof.js';
+import { groundModel } from './ground.js';
 
 const DOOR_HEAD = 80, WIN_SILL = 36, WIN_HEAD = 84, EYE = 64;
 const MAT = { wall: 0, roof: 1, roofEdge: 2, ceiling: 3, ground: 4 };
@@ -43,12 +44,18 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
   const floorOf = (w) => floorOfId.get(w.id) || floors[0];
   const baseAt = (w, p) => { const f = floorOf(w); const z = zones.find((q) => q.f === f && inPoly(p, q.z.pts)); return (f.level || 0) + (z ? z.z.level || 0 : 0); };
   const tallOf = (w) => { const f = floorOf(w); return w.h > 0 ? w.h : f.height > 0 ? f.height : H; };
+  // The ground (contours and spots, given from the main floor): with any, it's shaped, and the
+  // walls of the lowest floor run down to it as a foundation where it falls away below the floor
+  const G = groundModel(site.spots, site.contours), shaped = G.length > 0;
+  const lowLv = Math.min(...floors.map((f) => f.level || 0));
+  const varying = shaped || roofs.length > 0 || floors.some((f) => f.elements.some((e) => e.type === 'ceiling' || (e.type === 'wall' && e.under)));
+  const footAt = (w, p) => { const b = baseAt(w, p); return shaped && (floorOf(w).level || 0) <= lowLv + 1 ? Math.min(b, G.at(p)) : b; };
   const dirAt = (w, p) => {
     const c = centers.get(w.id), hit = closestOnPolyline(p, c), a = c[hit.seg], b = c[Math.min(hit.seg + 1, c.length - 1)], L = segLen(a, b) || 1;
     return [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
   };
   const topAt = (w, p) => { const bot = baseAt(w, p); return wallTopAt(HR, w, p, dirAt(w, p), bot, bot + tallOf(w)); };
-  const varying = roofs.length > 0 || floors.some((f) => f.elements.some((e) => e.type === 'ceiling' || (e.type === 'wall' && e.under)));
+
 
   const pos = [], nrm = [], mat = [];
   let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
@@ -113,8 +120,8 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
     const prep = prepareWalls(els);
     for (const p of prep) {
       const w = p.w;
-      strip(p.closed ? p.pts : p.ext, p.closed, p.h, (q) => baseAt(w, q), (q) => topAt(w, q), true);
-      for (const pa of p.patches) if (pa) solid(pa.inner, (q) => baseAt(w, q), (q) => topAt(w, q));
+      strip(p.closed ? p.pts : p.ext, p.closed, p.h, (q) => footAt(w, q), (q) => topAt(w, q), true);
+      for (const pa of p.patches) if (pa) solid(pa.inner, (q) => footAt(w, q), (q) => topAt(w, q));
     }
     for (const nd of prep.nodes || []) {
       // (a junction of three or more: as high as the walls meeting there)
@@ -122,21 +129,21 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
       const w = near[0] && near[0].w;
       if (!w) continue;
       const top = Math.max(...near.map((p) => topAt(p.w, nd.E)));
-      solid(nd.inner, (q) => baseAt(w, q), () => top);
+      solid(nd.inner, (q) => footAt(w, q), () => top);
     }
     // partial-height walls (joined among themselves): their own height
     const pprep = preparePartialWalls(els), ptop = (w, q) => baseAt(w, q) + (w.h || 42);
     for (const p of pprep) {
       const w = p.w;
-      strip(p.closed ? p.pts : p.ext, p.closed, p.h, (q) => baseAt(w, q), (q) => ptop(w, q), true);
-      for (const pa of p.patches) if (pa) solid(pa.inner, (q) => baseAt(w, q), (q) => ptop(w, q));
+      strip(p.closed ? p.pts : p.ext, p.closed, p.h, (q) => footAt(w, q), (q) => ptop(w, q), true);
+      for (const pa of p.patches) if (pa) solid(pa.inner, (q) => footAt(w, q), (q) => ptop(w, q));
     }
     for (const nd of pprep.nodes || []) {
       const near = pprep.filter((p) => !p.closed && [p.pts[0], p.pts[p.pts.length - 1]].some((q) => segLen(q, nd.E) < 1));
       const w = near[0] && near[0].w;
       if (!w) continue;
       const top = Math.max(...near.map((p) => ptop(p.w, nd.E)));
-      solid(nd.inner, (q) => baseAt(w, q), () => top);
+      solid(nd.inner, (q) => footAt(w, q), () => top);
     }
     // the wall over and under each opening
     const byId = new Map(els.map((e) => [e.id, e]));
@@ -149,7 +156,8 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
       const window = op.kind === 'window', door = op.kind === 'door' || op.kind === 'cased';
       const head = window ? op.head ?? WIN_HEAD : door ? op.head ?? DOOR_HEAD : op.head;
       const top = (q) => (w.partial ? baseAt(w, q) + (w.h || 42) : topAt(w, q));
-      if (window) strip(c, false, h, (q) => baseAt(w, q), (q) => Math.min(top(q), baseAt(w, q) + (op.sill ?? WIN_SILL)), false);
+      if (window) strip(c, false, h, (q) => footAt(w, q), (q) => Math.min(top(q), baseAt(w, q) + (op.sill ?? WIN_SILL)), false);
+      else if (shaped) strip(c, false, h, (q) => footAt(w, q), (q) => baseAt(w, q), false); // (the foundation under a door, where the ground's below the floor)
       if (head != null && head > 0) strip(c, false, h, (q) => Math.min(top(q), baseAt(w, q) + head), top, false);
     }
   }
@@ -220,10 +228,44 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
   }
 
   if (!pos.length) return null;
-  // the ground, well past the building
+  // the ground, well past the building (last: it takes shadows but casts none)
   const lowest = Math.min(...floors.map((f) => f.level || 0)), pad = Math.max(360, (x1 - x0 + y1 - y0) * 0.6), gz = lowest - 0.05;
-  quad([x0 - pad, y0 - pad, gz], [x1 + pad, y0 - pad, gz], [x1 + pad, y1 + pad, gz], [x0 - pad, y1 + pad, gz], MAT.ground);
-  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), mat: new Float32Array(mat), box: { x0, y0, z0: Math.min(z0, lowest), x1, y1, z1 }, lowest, levels: floors.map((f) => f.level || 0) };
+  const g0 = pos.length / 3;
+  if (!shaped) quad([x0 - pad, y0 - pad, gz], [x1 + pad, y0 - pad, gz], [x1 + pad, y1 + pad, gz], [x0 - pad, y1 + pad, gz], MAT.ground);
+  else terrain(x0 - pad, -(y1 + pad), x1 + pad, -(y0 - pad));
+  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), mat: new Float32Array(mat), box: { x0, y0, z0: Math.min(z0, lowest), x1, y1, z1 }, lowest, levels: floors.map((f) => f.level || 0), nGround: pos.length / 3 - g0 };
+
+  // The shaped ground over a plan rectangle: a grid following the ground's level, smooth-shaded,
+  // dropping under the lowest floor (whose floor is a slab at its level, inside its walls)
+  function terrain(X0, Y0, X1, Y1) {
+    const low = floors.filter((f) => (f.level || 0) <= lowLv + 1);
+    const fps = low.map((f) => floorFootprint(f.elements, [], 4)).filter(Boolean); // (the slab kept 2" in from the walls' outer faces)
+    const inside = (q) => fps.some((fp) => fp.contains(q));
+    for (const fp of fps) for (const [ax, ay, bx, by] of fp.rects) quad(P3([ax, ay], gz), P3([bx, ay], gz), P3([bx, by], gz), P3([ax, by], gz), MAT.ground);
+    const cell = Math.max(12, Math.sqrt(((X1 - X0) * (Y1 - Y0)) / 40000));
+    const nx = Math.ceil((X1 - X0) / cell), ny = Math.ceil((Y1 - Y0) / cell);
+    const Z = new Float32Array((nx + 1) * (ny + 1)), IN = new Uint8Array((nx + 1) * (ny + 1));
+    const at = (i, j) => [X0 + i * cell, Y0 + j * cell];
+    for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+      const q = at(i, j), k = j * (nx + 1) + i, g = G.at(q);
+      IN[k] = inside(q) ? 1 : 0;
+      Z[k] = IN[k] ? Math.min(g, gz - 1) : g;
+    }
+    const zAt = (i, j) => Z[Math.max(0, Math.min(ny, j)) * (nx + 1) + Math.max(0, Math.min(nx, i))];
+    const vert = (i, j) => {
+      const q = at(i, j), z = zAt(i, j);
+      // (its normal from the slope across its neighbours; plan y runs the other way in the model)
+      const dx = (zAt(i + 1, j) - zAt(i - 1, j)) / (2 * cell), dy = -(zAt(i, j + 1) - zAt(i, j - 1)) / (2 * cell), L = Math.hypot(dx, dy, 1);
+      pos.push(q[0], -q[1], z); nrm.push(-dx / L, -dy / L, 1 / L); mat.push(MAT.ground);
+    };
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const k = j * (nx + 1) + i;
+      if (IN[k] && IN[k + 1] && IN[k + nx + 1] && IN[k + nx + 2]) continue; // (under the floor slab)
+      // (wound to face up in the model, where plan y is turned over)
+      vert(i, j); vert(i, j + 1); vert(i + 1, j + 1);
+      vert(i, j); vert(i + 1, j + 1); vert(i + 1, j);
+    }
+  }
 }
 
 // A roof's outline with its parapet edges moved in by d (each corner where its two edges' lines meet).
@@ -527,7 +569,7 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
       gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.useProgram(progShadow.p);
       gl.uniformMatrix4fv(progShadow.u.uLightVP, false, Ls);
-      gl.drawArrays(gl.TRIANGLES, 0, nVerts - 6); // (not the ground: it only takes shadows)
+      gl.drawArrays(gl.TRIANGLES, 0, nVerts - (scene.nGround ?? 6)); // (not the ground: it only takes shadows)
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb.f);
     gl.viewport(0, 0, w, h);

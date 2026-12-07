@@ -109,7 +109,7 @@ export function renderPage(elements, opts, bounds) {
     }
     // Dimension text, arrowheads and gaps are sized to the drawing (like notes), as they
     // would look on a 1/4" = 1'-0" sheet; line weights stay as on screen.
-    if (!opts.noMain) drawElements(ctx, elements, { scale: s / (m * wf), annoScale: (dpi / 48) / m, style: opts.draw.style, joints: opts.draw.joints, overshootPx: opts.draw.overshootPx, wallWeight: opts.draw.wallWeight, hideSpots: opts.draw.hideSpots, hideSlopes: opts.draw.hideSlopes, roofView: opts.roofView || 'outline' });
+    if (!opts.noMain) drawElements(ctx, elements, { scale: s / (m * wf), annoScale: (dpi / 48) / m, style: opts.draw.style, joints: opts.draw.joints, overshootPx: opts.draw.overshootPx, wallWeight: opts.draw.wallWeight, hideSpots: opts.draw.hideSpots, hideContours: opts.draw.hideContours, hideSlopes: opts.draw.hideSlopes, roofView: opts.roofView || 'outline' });
     ctx.restore();
     // views: other areas of the drawing, each at its own scale, in boxes on the sheet
     for (const v of opts.views || []) {
@@ -119,7 +119,7 @@ export function renderPage(elements, opts, bounds) {
       ctx.fillStyle = COLORS.bg; ctx.fill(); ctx.clip();
       ctx.setTransform(sv, 0, 0, sv, b.x * dpi - v.src.x0 * sv, b.y * dpi - v.src.y0 * sv);
       // (dimensions print the same size as on the rest of the sheet)
-      drawElements(ctx, v.northArrow ? withoutNorth(elements) : elements, { scale: sv / (m * wv), annoScale: ((dpi / 48) / m) * (L.R / b.R), style: opts.draw.style, joints: opts.draw.joints, overshootPx: opts.draw.overshootPx, wallWeight: opts.draw.wallWeight, hideSpots: opts.draw.hideSpots, hideSlopes: opts.draw.hideSlopes, roofView: opts.roofView || 'outline' });
+      drawElements(ctx, v.northArrow ? withoutNorth(elements) : elements, { scale: sv / (m * wv), annoScale: ((dpi / 48) / m) * (L.R / b.R), style: opts.draw.style, joints: opts.draw.joints, overshootPx: opts.draw.overshootPx, wallWeight: opts.draw.wallWeight, hideSpots: opts.draw.hideSpots, hideContours: opts.draw.hideContours, hideSlopes: opts.draw.hideSlopes, roofView: opts.roofView || 'outline' });
       ctx.restore();
     }
     // border and title block, in inches

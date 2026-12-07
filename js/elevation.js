@@ -10,6 +10,7 @@ import { closestOnPolyline, offsetPolyline } from './geom.js';
 import { measureText } from './font.js';
 import { windowShape, doorShape } from './estyles.js';
 import { roofZ, underRoof, roofSolids, parapetTopAt, roofGeometry } from './roof.js';
+import { groundModel } from './ground.js';
 import { patioZ, patioAt } from './patio.js';
 
 const DOOR_HEAD = 80, WIN_SILL = 36, WIN_HEAD = 84;
@@ -28,6 +29,7 @@ const inPoly = (p, pts) => { let c = false; for (let i = 0, j = pts.length - 1; 
 // Ground level at a plan point: smooth between the spot elevations (each weighted by how near it
 // is); with none, the ground is at the main floor (0).
 export function gradeAt(spots, p) {
+  if (spots && spots.at) return spots.at(p); // (a ground model: contours and spots)
   if (!spots || !spots.length) return 0;
   let wsum = 0, zsum = 0;
   for (const s of spots) { const d2 = (s.p[0] - p[0]) ** 2 + (s.p[1] - p[1]) ** 2; if (d2 < 0.01) return s.z; const w = 1 / d2; wsum += w; zsum += w * s.z; }
@@ -139,7 +141,9 @@ export function heightRules(roofs, floors, centers, floorOfId) {
 // wall bodies (doors and windows ignored, small gaps at corners bridged) are marked, the
 // outside is flooded in from the edges, and what's left is the floor.
 // -> { contains(p), rects: [[x0, y0, x1, y1]] } (plan inches), or null without walls.
-export function floorFootprint(elements, holes = []) {
+// (back: for a floor on the ground, its slab kept this far in from the outside, inches, but carried
+// right to the walls inside, so its stepped edge never shows through the walls' outer faces)
+export function floorFootprint(elements, holes = [], back = 0) {
   const segs = [];
   for (const w of elements) {
     if (w.type !== 'wall' || !w.pts || w.pts.length < 2) continue;
@@ -185,7 +189,24 @@ export function floorFootprint(elements, holes = []) {
   const inHole = (q) => holes.some((P) => { let c = false; for (let a = 0, b = P.length - 1; a < P.length; b = a++) { if ((P[a][1] > q[1]) !== (P[b][1] > q[1]) && q[0] < ((P[b][0] - P[a][0]) * (q[1] - P[a][1])) / (P[b][1] - P[a][1]) + P[a][0]) c = !c; } return c; });
   const hole = holes.length ? new Uint8Array(nx * ny) : null;
   if (hole) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (inHole([X0 + (i + 0.5) * cell, Y0 + (j + 0.5) * cell])) hole[j * nx + i] = 1;
-  const slab = (i, j) => inside(i, j) && (g[j * nx + i] === 0 || core[j * nx + i] === 1) && !(hole && hole[j * nx + i]);
+  let away = null; // (with back: how many cells each is in from the outside)
+  if (back > 0) {
+    const steps = Math.ceil(back / cell);
+    away = new Uint8Array(nx * ny).fill(255);
+    let ring = [];
+    for (let k = 0; k < nx * ny; k++) if (g[k] === 2) { away[k] = 0; ring.push(k); }
+    for (let d = 1; d <= steps && ring.length; d++) {
+      const nxt = [];
+      for (const k of ring) {
+        const i = k % nx;
+        for (const m of [i > 0 ? k - 1 : -1, i < nx - 1 ? k + 1 : -1, k >= nx ? k - nx : -1, k < nx * (ny - 1) ? k + nx : -1]) if (m >= 0 && away[m] === 255) { away[m] = d; nxt.push(m); }
+      }
+      ring = nxt;
+    }
+  }
+  const slab = away
+    ? (i, j) => inside(i, j) && away[j * nx + i] === 255 && !(hole && hole[j * nx + i])
+    : (i, j) => inside(i, j) && (g[j * nx + i] === 0 || core[j * nx + i] === 1) && !(hole && hole[j * nx + i]);
   // the floor as rectangles: runs along each row, stacked where the next rows repeat them
   const rects = [], open = new Map();
   for (let j = 0; j <= ny; j++) {
@@ -370,7 +391,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
   // say): every floor level and roof plate is taken relative to it (ground spots and patios are given from it already), and the notes add it back.
   const datum = (site && site.floors && site.floors.length && site.floors[0].level) || 0;
   const floors = site && site.floors && site.floors.length ? site.floors.map((f) => (datum ? { ...f, level: (f.level || 0) - datum } : f)) : [{ id: 'f1', name: 'Main', level: 0, height: null, elements }];
-  const spots = (site && site.spots) || []; // (ground spots, like patios, are given from the main floor already)
+  const spots = groundModel(site && site.spots, site && site.contours); // (the ground: contours and spots, like patios given from the main floor already)
   const roofs = ((site && site.roofs) || []).filter((r) => r.pts && r.pts.length >= 3).map((r) => (datum ? { ...r, plate: (r.plate ?? 108) - datum } : r));
   const patios = ((site && site.patios) || []).filter((r) => r.pts && r.pts.length >= 3);
   const fmt = (n) => fmtIn(n + datum);

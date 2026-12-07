@@ -20,6 +20,7 @@ import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
 import { saveDrawing, getDrawing, deleteDrawing, listDrawings, requestPersistence } from './store.js';
 import { create3DView } from './view3d.js';
+import { groundModel } from './ground.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#canvas');
@@ -206,17 +207,18 @@ function commit(elements) {
 }
 // A deck with less than DECK_CLEARANCE between its framing and the ground under it: say so (when a deck changes, or when
 // the ground changes so a deck that was clear no longer is).
-const decksAndSpots = (els) => els.filter((e) => (e.type === 'patio' && e.kind === 'deck') || e.type === 'spot');
+const decksAndSpots = (els) => els.filter((e) => (e.type === 'patio' && e.kind === 'deck') || e.type === 'spot' || e.type === 'contour');
+const groundOfEls = (els) => groundModel(els.filter((e) => e.type === 'spot'), els.filter((e) => e.type === 'contour'));
 function checkDecks(before, next) {
   const a = decksAndSpots(before), b = decksAndSpots(next);
   if (!b.some((e) => e.type === 'patio') || (a.length === b.length && a.every((e, i) => e === b[i]))) return;
-  const spots = next.filter((e) => e.type === 'spot');
+  const spots = groundOfEls(next);
   const noMark = (e) => { const c = { ...e }; delete c.mark; return JSON.stringify(c); };
   const deckChanged = b.some((e) => e.type === 'patio' && !a.includes(e) && !a.some((x) => x.id === e.id && noMark(x) === noMark(e)));
-  const was = deckChanged ? null : deckProblem(a.filter((e) => e.type === 'patio'), before.filter((e) => e.type === 'spot'));
+  const was = deckChanged ? null : deckProblem(a.filter((e) => e.type === 'patio'), groundOfEls(before));
   const now = deckProblem(b.filter((e) => e.type === 'patio'), spots);
   if (now && (deckChanged || !was)) {
-    setTimeout(() => alert(`The ground is too close under the deck.\n\n${now.where[0].toUpperCase() + now.where.slice(1)}, the bottom of the deck framing is at ${fmtLevel(now.under + mainLevel())} and the ground is at ${fmtLevel(now.grade + mainLevel())}${spots.length ? '' : ' (with no ground spots, the ground is taken as flat at the main floor)'}: ${now.gap > 0 ? `only ${formatInches(now.gap)} clear` : 'no clearance'}, where it needs ${formatInches(DECK_CLEARANCE)}.\n\nRaise the deck, use a thinner assembly, or lower the ground spots near it.`), 0);
+    setTimeout(() => alert(`The ground is too close under the deck.\n\n${now.where[0].toUpperCase() + now.where.slice(1)}, the bottom of the deck framing is at ${fmtLevel(now.under + mainLevel())} and the ground is at ${fmtLevel(now.grade + mainLevel())}${spots.length ? '' : ' (with no ground spots or contours, the ground is taken as flat at the main floor)'}: ${now.gap > 0 ? `only ${formatInches(now.gap)} clear` : 'no clearance'}, where it needs ${formatInches(DECK_CLEARANCE)}.\n\nRaise the deck, use a thinner assembly, or lower the ground (spots or contours) near it.`), 0);
   }
 }
 function undo() {
@@ -361,7 +363,7 @@ function render() {
     stairsAbove: curFloor().roof ? [] : stairsComingUp(doc),
     noMarks: exporting,
     scale: exporting ? 96 / (lineFactor(pL.R, prefs.export.lines) * pL.R) : v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, dimmed: erasing,
-    hideSpots: prefs.showSpots === false && !groundPick,
+    hideSpots: prefs.showSpots === false && !groundPick, hideContours: prefs.showContours === false && !contourMode,
     hideSlopes: prefs.showSlopes === false,
     // Export preview: dimensions sized as they will print (to the drawing), not to the screen
     // On screen, sizes ease with the zoom around 1/4" = 1'-0" (24 px a foot):
@@ -1259,6 +1261,7 @@ function hitCandidates(p, tolPx = 10) {
   for (const el of doc.elements) {
     let d;
     if (el.type === 'spot' && prefs.showSpots === false) continue; // (hidden)
+    if (el.type === 'contour' && prefs.showContours === false) continue;
     if (el.type === 'fill' && prefs.tool === 'select') continue; // (fills: the bottom layer, picked with the Fill tool; a box still takes them along)
     if (el.type === 'elev' && el.ref && (el.refLock || prefs.showRefs === false)) continue; // (a locked reference: never picked)
     if (el.type === 'area') {
@@ -2004,6 +2007,7 @@ function finishStroke(raw) {
   // shortest stroke kept: 14 px on screen, but never more than 1 1/2" (walls: their thickness)
   const minLen = Math.max(Math.min(14 / doc.view.scale, 1), prefs.tool === 'wall' ? prefs.wallThick : 0);
   if (polylineLength(result.pts) < minLen) return; // an accidental touch, not a stroke
+  if (contourMode && prefs.tool === 'line') { const pts = result.pts.map((q) => [q[0], q[1]]); setTimeout(() => addContour(pts), 0); return; }
   if (prefs.tool === 'wall' && !prefs.wallPartial) ensureCeiling();
   // (a short stroke that snapped back onto itself: nothing to keep)
   {
@@ -5028,7 +5032,7 @@ function arrangeElevations() {
 // (level: its finish floor above the main floor, 0; height: its walls' usual height, or none: the
 // elevation's). The floor being worked on is in doc.elements; the others wait in doc.floorEls,
 // shown faded underneath. Elevations, what's drawn on them, and ground spots belong to no floor.
-const isGlobal = (e) => e.type === 'elev' || e.type === 'planref' || !!e.elevOf || e.type === 'spot' || e.type === 'roof' || e.type === 'patio';
+const isGlobal = (e) => e.type === 'elev' || e.type === 'planref' || !!e.elevOf || e.type === 'spot' || e.type === 'contour' || e.type === 'roof' || e.type === 'patio';
 function ensureFloors(d) {
   if (!d.floors || !d.floors.length) d.floors = [{ id: 'f1', name: 'Main floor', level: 0, height: null }];
   if (!d.curFloor || !d.floors.some((f) => f.id === d.curFloor)) d.curFloor = d.floors[0].id;
@@ -5057,6 +5061,7 @@ function siteOf(d) {
   return {
     floors: d.floors.filter((f) => !f.roof).map((f) => ({ ...f, elements: f.id === d.curFloor ? d.elements.filter((e) => !isGlobal(e)) : (d.floorEls && d.floorEls[f.id]) || [] })),
     spots: d.elements.filter((e) => e.type === 'spot'),
+    contours: d.elements.filter((e) => e.type === 'contour'),
     roofs: d.elements.filter((e) => e.type === 'roof'),
     patios: d.elements.filter((e) => e.type === 'patio'),
   };
@@ -5131,6 +5136,24 @@ function jumpFloor() {
 $('#btn-floorjump').addEventListener('click', () => { const o = jumpFloor(); if (o) switchFloor(o.id); });
 // Ground spot elevations and level zones: picking where they go
 let groundPick = false;
+// Contours: drawn with the Line tool (straight or curved) while contourMode is on; each asks its
+// level as a true elevation (the main floor's datum, 100'-0" say), kept from the main floor as spots are.
+let contourMode = false;
+function askContourLevel(cur) {
+  const ml = mainLevel(), def = cur != null ? cur + ml : prefs.lastContour != null ? prefs.lastContour : ml - 12;
+  const a = prompt(`Contour elevation (the main floor is FF ${fmtElev(ml)}; e.g. ${fmtElev(ml - 18)})`, fmtElev(def));
+  if (a == null) return null;
+  const neg = /^\s*-/.test(a), n = parseLength(a.replace(/^\s*[-+]/, ''));
+  if (n == null) { toast('Use an elevation like 98\'-6"'); return null; }
+  const v = neg ? -n : n;
+  prefs.lastContour = v; savePrefs();
+  return v - ml;
+}
+function addContour(pts) {
+  const z = askContourLevel(null);
+  if (z == null) { requestRender(); return; }
+  commit([...doc.elements, { id: uid(), type: 'contour', pts, z }]);
+}
 const askDeckThick = (cur) => { const a = prompt('Deck assembly thickness: decking, joists and beam (top of the deck to the bottom of its framing)', formatInches(cur)); if (a == null) return null; const n = parseLength(a); if (!(n > 0)) { toast('Type a thickness like 12" or 1\'-2"'); return null; } prefs.deckThick = n; savePrefs(); return n; };
 let patioMode = false;     // the Area tool is tracing a patio
 let patioEdgePick = null;  // id of the patio whose high edge (along the house) is to be tapped
@@ -5286,6 +5309,10 @@ function openLevelsPanel() {
   row(btn('+ Patio / slab', startPatio));
   row(btn(groundPick ? 'Tap the drawing…' : '+ Ground spot', () => { groundPick = true; levelsPanel.hidden = true; toast('Tap a corner of the building (or anywhere) to set the ground level there'); }),
     ...(spots.length ? [btn(`Remove ${spots.length} spot${spots.length > 1 ? 's' : ''}`, () => { if (confirm('Remove all the ground spots? (The ground goes back to flat at the main floor.)')) { commit(doc.elements.filter((e) => e.type !== 'spot')); openLevelsPanel(); } }, 'danger')] : []));
+  const contours = doc.elements.filter((e) => e.type === 'contour');
+  row(btn('+ Contours', () => { levelsPanel.hidden = true; setTool('line'); contourMode = true; renderOptions(); requestRender(); toast('Draw a contour line (straight or curved), then type its elevation. Draw as many as you like; Done when finished.', 6000); }),
+    ...(contours.length ? [btn(prefs.showContours === false ? 'Show contours' : 'Hide contours', () => { prefs.showContours = prefs.showContours === false; if (!prefs.showContours) selection.forEach((id) => { const e = doc.elements.find((x) => x.id === id); if (e && e.type === 'contour') selection.delete(id); }); savePrefs(); openLevelsPanel(); renderOptions(); requestRender(); })] : []));
+  hint(contours.length ? `${contours.length} contour${contours.length > 1 ? 's' : ''}: the ground runs straight from one to the next (spots adjust it nearby), in elevations and 3D. Select one to change its elevation; reshape it with Stretch.` : 'Contour lines set the ground\'s shape around the building, as on a site plan: each has its elevation (the main floor is the datum).');
   row(btn(prefs.showSpots === false ? 'Show ground spots' : 'Hide ground spots', () => { prefs.showSpots = prefs.showSpots === false; if (!prefs.showSpots) selection.forEach((id) => { const e = doc.elements.find((x) => x.id === id); if (e && e.type === 'spot') selection.delete(id); }); savePrefs(); openLevelsPanel(); renderOptions(); requestRender(); }),
     ...(doc.elements.some((e) => e.type === 'patio' && e.slope > 0) ? [btn(prefs.showSlopes === false ? 'Show patio slopes' : 'Hide patio slopes', () => { prefs.showSlopes = prefs.showSlopes === false; savePrefs(); openLevelsPanel(); requestRender(); })] : []));
   hint(spots.length ? 'The ground runs smoothly between the spots; elevations cut it just in front of the nearest wall. Select a spot to change or remove it.' : 'No ground spots yet: the ground is flat at the main floor.');
@@ -6134,7 +6161,7 @@ function stretchElements(els, box, dx, dy) {
     if ((e.type === 'spot' || e.type === 'flmark') && inBox(e.p, box)) return { ...e, p: [e.p[0] + dx, e.p[1] + dy] };
     // a roof's corners inside the box come along (so it stays on the walls it was traced round)
     if (e.type === 'roof' && e.pts.some((p) => inBox(p, box))) return { ...e, pts: e.pts.map((p) => (inBox(p, box) ? [p[0] + dx, p[1] + dy] : p)) };
-    if ((e.type === 'patio' || e.type === 'zone' || e.type === 'ceiling') && (e.pts.some((p) => inBox(p, box)) || (e.mark && inBox(e.mark, box)))) return { ...e, pts: e.pts.map((p) => (inBox(p, box) ? [p[0] + dx, p[1] + dy] : p)), ...(e.mark && inBox(e.mark, box) ? { mark: [e.mark[0] + dx, e.mark[1] + dy] } : {}) };
+    if ((e.type === 'patio' || e.type === 'zone' || e.type === 'ceiling' || e.type === 'contour') && (e.pts.some((p) => inBox(p, box)) || (e.mark && inBox(e.mark, box)))) return { ...e, pts: e.pts.map((p) => (inBox(p, box) ? [p[0] + dx, p[1] + dy] : p)), ...(e.mark && inBox(e.mark, box) ? { mark: [e.mark[0] + dx, e.mark[1] + dy] } : {}) };
     if (e.type === 'dim') {
       const mv = (p) => (inBox(p, box) ? [p[0] + dx, p[1] + dy] : p);
       if (e.pts) return e.pts.some((p) => inBox(p, box)) ? { ...e, pts: e.pts.map(mv) } : e;
@@ -6343,6 +6370,7 @@ function setTool(t) {
   texPick = null; elevPick = false; matchPick = null; elevFresh = null; patioEdgePick = null;
   if (t !== 'export') { viewPick = null; curViewId = null; }
   if (t !== 'area') patioMode = false;
+  if (t !== 'line') contourMode = false;
   if (t !== 'ceiling') { ceilPts = []; ceilPick = null; ceilLowTap = false; }
   if (t !== 'roof') { roofPts = []; roofPick = null; roofEdge = null; roofMixed = null; roofDrag = null; roofCorner = null; }
   if (t !== 'dim') { dimLast = null; dimMeasure = 'auto'; dimEdit = null; }
@@ -6789,7 +6817,7 @@ function drawSheetViews(L, els) {
     ctx.fillStyle = COLORS.bg; ctx.fill(); ctx.clip();
     ctx.translate(r.x0, r.y0); ctx.scale(L.R / b.R, L.R / b.R); ctx.translate(-v.src.x0, -v.src.y0);
     drawElements(ctx, v.northArrow ? withoutNorth(els) : els, { scale: 96 / (lineFactor(b.R, prefs.export.lines) * b.R), style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx,
-      hideSpots: prefs.showSpots === false, hideSlopes: prefs.showSlopes === false, annoScale: 2 * (L.R / b.R), roofView: sheetRoofView(S), wallWeight: prefs.wallWeight, live: true });
+      hideSpots: prefs.showSpots === false, hideContours: prefs.showContours === false, hideSlopes: prefs.showSlopes === false, annoScale: 2 * (L.R / b.R), roofView: sheetRoofView(S), wallWeight: prefs.wallWeight, live: true });
     ctx.restore();
     if (white) Object.assign(COLORS, saved);
     // its box (on screen only) and the area it shows, labelled with its scale
@@ -6881,7 +6909,7 @@ async function prepareExport(kind) {
   await new Promise((r) => setTimeout(r, 30)); // let the message show before the heavy work
   try {
     const optsFor = (s) => ({ ...prefs.export, paper: s.paper, orient: s.orient, scale: s.scale, c: s.c, ...sheetDecor(s), spacing: doc.grid.spacing,
-      draw: { style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, wallWeight: prefs.wallWeight, hideSpots: prefs.showSpots === false, hideSlopes: prefs.showSlopes === false } });
+      draw: { style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, wallWeight: prefs.wallWeight, hideSpots: prefs.showSpots === false, hideContours: prefs.showContours === false, hideSlopes: prefs.showSlopes === false } });
     const bounds = drawingBounds(doc.elements);
     const S = curSheet();
     const base = `${(doc.name || 'Sketch').replace(/[^\w\- ]+/g, '').trim() || 'Sketch'}${kind === 'pdfall' ? '' : ` ${(S.number || '').replace(/[^\w\-]+/g, '')}`}`.trim();
@@ -7066,6 +7094,12 @@ function renderOptionsBar() {
 
   switch (prefs.tool) {
     case 'line':
+      if (contourMode) {
+        seg([['straight', 'Straight'], ['curve', 'Curve']], () => (prefs.lineKind === 'curve' ? 'curve' : 'straight'), (v) => { prefs.lineKind = v; savePrefs(); renderOptions(); });
+        button('Done', () => { contourMode = false; renderOptions(); requestRender(); });
+        label('Contours: draw each one, then type its elevation');
+        break;
+      }
       toolPopButton('line', box);
       drawKindSeg(seg, 'line');
       label(prefs.lineKind === 'curve' ? 'Draw a curve with the Pencil' : 'Draw with the Pencil: lines follow the grids (Q: any angle)');
@@ -7603,6 +7637,13 @@ function renderOptionsBar() {
         button('Delete', deleteSelection, 'danger');
         break;
       }
+      if (sel.length === 1 && types.has('contour')) {
+        const x = sel[0];
+        label(`Contour ${fmtElev((x.z || 0) + mainLevel())}`);
+        button('Elevation…', () => { const z = askContourLevel(x.z || 0); if (z != null) updateSelected((e) => ({ ...e, z })); });
+        button('Delete', deleteSelection, 'danger');
+        break;
+      }
       if (sel.length === 1 && (types.has('spot') || types.has('zone'))) {
         const x = sel[0], spot = x.type === 'spot';
         { const ml = mainLevel(); label(spot ? `Ground spot ${fmtElev((x.z || 0) + ml)}${ml ? ` (${fmtLevel(x.z || 0)} from FF)` : ''}` : `Level zone ${fmtLevel(x.level || 0)}`); }
@@ -7623,7 +7664,7 @@ function renderOptionsBar() {
         label('Reshape it in the Area tool');
         break;
       }
-      const names = { wall: 'wall', line: 'line', opening: 'opening', fill: 'fill', text: 'note', furn: 'piece', stair: 'stair', void: 'open-to-below area', dim: 'dimension', area: 'area note', scalebar: 'scale', roof: 'roof', zone: 'level zone', spot: 'ground spot', flmark: 'floor level marker', elev: 'elevation', planref: 'reference plan' };
+      const names = { wall: 'wall', line: 'line', opening: 'opening', fill: 'fill', text: 'note', furn: 'piece', stair: 'stair', void: 'open-to-below area', dim: 'dimension', area: 'area note', scalebar: 'scale', roof: 'roof', zone: 'level zone', spot: 'ground spot', contour: 'contour', flmark: 'floor level marker', elev: 'elevation', planref: 'reference plan' };
       label(sel.length === 1 ? `1 ${names[sel[0].type]}` : `${sel.length} items`);
       button('Delete', deleteSelection, 'danger');
       button('Move…', openMovePanel);
