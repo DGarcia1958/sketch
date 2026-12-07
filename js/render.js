@@ -11,6 +11,8 @@ import { isEnclosed } from './fill.js';
 import { roofPlanLines, roofPlanNotes, roofPlateLines } from './roof.js';
 import { mullionAlong } from './estyles.js';
 import { patioDrain, patioLowZ, patioMark, patioZ } from './patio.js';
+import { contourSets } from './ground.js';
+import { floorFootprint } from './elevation.js';
 
 export { wallCenter, hitDistance } from './model.js';
 
@@ -826,7 +828,7 @@ export function drawElements(ctx, elements, opts) {
   clearUnderTexts(L, elements);
   drawTexts(L, elements, s, inkFor);
   drawLiveElevations(L, elements, s, inkFor, opts.erasingKeys);
-  drawLevels(L, opts.hideSpots || opts.hideContours ? elements.filter((e) => !(opts.hideSpots && e.type === 'spot') && !(opts.hideContours && e.type === 'contour')) : elements, s, inkFor, opts.hideSlopes);
+  drawLevels(L, opts.hideSpots || opts.hideContours ? elements.filter((e) => !(opts.hideSpots && e.type === 'spot') && !(opts.hideContours && e.type === 'contour')) : elements, s, inkFor, opts.hideSlopes, !!opts.contourRevise);
   drawScaleBars(L, elements, s, inkFor);
   drawRoofPlan(L, elements, s, inkFor, opts.roofView || 'outline');
   drawAreaLabels(L, elements, s, ink);
@@ -1418,28 +1420,71 @@ function levelTarget(ctx, m, text, s) {
   ctx.translate(m[0] + r * 1.7, m[1] - r * 0.6 - hs); strokeText(ctx, text, { h: hs });
   ctx.restore();
 }
-function drawLevels(ctx, elements, s, inkFor, hideSlopes = false) {
-  // contour lines: dashed, their level along them (every 50 feet or so), reading upright
-  for (const c of elements) {
-    if (c.type !== 'contour' || !c.pts || c.pts.length < 2) continue;
-    ctx.save();
-    ctx.strokeStyle = ctx.fillStyle = inkFor(c.id); ctx.globalAlpha = 0.9; ctx.lineWidth = 1.2 / s; ctx.setLineDash([12, 6]);
-    pathPolyline(ctx, c.pts, false); ctx.stroke(); ctx.setLineDash([]);
-    const segs = [];
-    let total = 0;
-    for (let i = 0; i + 1 < c.pts.length; i++) { const a = c.pts[i], b = c.pts[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); segs.push({ a, b, L, s0: total }); total += L; }
-    const text = fmtLv((c.z || 0) + planDatum), h = 8, w = measureText(text, h).w;
-    const n = Math.max(1, Math.round(total / 600));
-    for (let k = 0; k < n; k++) {
-      const at = total * (k + 0.5) / n, g = segs.find((q) => at <= q.s0 + q.L) || segs[segs.length - 1];
-      if (!g || g.L < 1e-6) continue;
-      const t = (at - g.s0) / g.L, p = [g.a[0] + (g.b[0] - g.a[0]) * t, g.a[1] + (g.b[1] - g.a[1]) * t];
-      let ang = Math.atan2(g.b[1] - g.a[1], g.b[0] - g.a[0]);
-      if (ang > Math.PI / 2 || ang <= -Math.PI / 2) ang += Math.PI;
-      ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(ang); ctx.translate(-w / 2, -h - 2.5); strokeText(ctx, text, { h }); ctx.restore();
-    }
-    ctx.restore();
+// Contours: the finished set dashed, with its levels along it; what revisions replaced, very faint.
+// While revising, the existing ones dotted and the revisions dashed. None runs through the
+// building or across a patio.
+let fpCache = { walls: null, fp: null };
+function buildingFootprint(elements) {
+  const walls = elements.filter((e) => e.type === 'wall' && !e.partial);
+  if (!(fpCache.walls && fpCache.walls.length === walls.length && fpCache.walls.every((w, i) => w === walls[i]))) fpCache = { walls, fp: walls.length ? floorFootprint(walls) : null };
+  return fpCache.fp;
+}
+const inPolyR = (p, P) => { let c = false; for (let a = 0, b = P.length - 1; a < P.length; b = a++) if ((P[a][1] > p[1]) !== (P[b][1] > p[1]) && p[0] < ((P[b][0] - P[a][0]) * (p[1] - P[a][1])) / (P[b][1] - P[a][1]) + P[a][0]) c = !c; return c; };
+// a polyline's runs that stay out of the building and the patios (looked at every few inches)
+function clearRuns(pts, blocked) {
+  const runs = [];
+  let cur = null;
+  const put = (p) => { if (blocked(p)) { if (cur && cur.length > 1) runs.push(cur); cur = null; } else (cur || (cur = [])).push(p); };
+  put(pts[0]);
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4));
+    for (let k = 1; k <= n; k++) put([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
   }
+  if (cur && cur.length > 1) runs.push(cur);
+  return runs;
+}
+function contourLabels(ctx, pts, text) {
+  const segs = [];
+  let total = 0;
+  for (let i = 0; i + 1 < pts.length; i++) { const a = pts[i], b = pts[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); segs.push({ a, b, L, s0: total }); total += L; }
+  if (total < 96) return;
+  const h = 8, w = measureText(text, h).w, n = Math.max(1, Math.round(total / 600));
+  for (let k = 0; k < n; k++) {
+    const at = (total * (k + 0.5)) / n, g = segs.find((q) => at <= q.s0 + q.L) || segs[segs.length - 1];
+    if (!g || g.L < 1e-6) continue;
+    const t = (at - g.s0) / g.L, p = [g.a[0] + (g.b[0] - g.a[0]) * t, g.a[1] + (g.b[1] - g.a[1]) * t];
+    let ang = Math.atan2(g.b[1] - g.a[1], g.b[0] - g.a[0]);
+    if (ang > Math.PI / 2 || ang <= -Math.PI / 2) ang += Math.PI;
+    ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(ang); ctx.translate(-w / 2, -h - 2.5); strokeText(ctx, text, { h }); ctx.restore();
+  }
+}
+function drawContours(ctx, elements, s, inkFor, revising) {
+  const cs = elements.filter((e) => e.type === 'contour');
+  if (!cs.length) return;
+  const fp = buildingFootprint(elements);
+  const patios = elements.filter((e) => e.type === 'patio' && e.pts && e.pts.length >= 3).map((e) => e.pts);
+  const blocked = (p) => (fp && fp.contains(p)) || patios.some((P) => inPolyR(p, P));
+  const { pieces, abandoned } = contourSets(cs);
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const a of abandoned) {
+    ctx.strokeStyle = inkFor(a.id); ctx.globalAlpha = 0.22; ctx.lineWidth = 0.8 / s; ctx.setLineDash([12, 6]);
+    for (const r of clearRuns(a.pts, blocked)) { pathPolyline(ctx, r, false); ctx.stroke(); }
+  }
+  for (const c of pieces) {
+    ctx.strokeStyle = ctx.fillStyle = inkFor(c.id); ctx.globalAlpha = 0.9; ctx.lineWidth = 1.2 / s;
+    const dotted = revising && !c.rev;
+    ctx.setLineDash(dotted ? [0.5, 5] : [12, 6]); if (dotted) ctx.lineWidth = 2 / s;
+    const runs = clearRuns(c.pts, blocked);
+    for (const r of runs) { pathPolyline(ctx, r, false); ctx.stroke(); }
+    ctx.setLineDash([]);
+    const text = fmtLv((c.z || 0) + planDatum);
+    for (const r of runs) contourLabels(ctx, r, text);
+  }
+  ctx.restore();
+}
+function drawLevels(ctx, elements, s, inkFor, hideSlopes = false, revising = false) {
+  drawContours(ctx, elements, s, inkFor, revising);
   // floor level markers: FF and the level, where they're put
   for (const f of elements) {
     if (f.type !== 'flmark') continue;

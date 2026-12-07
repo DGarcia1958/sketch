@@ -20,7 +20,7 @@ import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
 import { saveDrawing, getDrawing, deleteDrawing, listDrawings, requestPersistence } from './store.js';
 import { create3DView } from './view3d.js';
-import { groundModel } from './ground.js';
+import { groundModel, contourZ } from './ground.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#canvas');
@@ -363,7 +363,7 @@ function render() {
     stairsAbove: curFloor().roof ? [] : stairsComingUp(doc),
     noMarks: exporting,
     scale: exporting ? 96 / (lineFactor(pL.R, prefs.export.lines) * pL.R) : v.scale, style: prefs.style, joints: prefs.joints, overshootPx: prefs.feel.overshootPx, dimmed: erasing,
-    hideSpots: prefs.showSpots === false && !groundPick, hideContours: prefs.showContours === false && !contourMode,
+    hideSpots: prefs.showSpots === false && !groundPick, hideContours: prefs.showContours === false && !contourMode, contourRevise: contourMode === 'revise',
     hideSlopes: prefs.showSlopes === false,
     // Export preview: dimensions sized as they will print (to the drawing), not to the screen
     // On screen, sizes ease with the zoom around 1/4" = 1'-0" (24 px a foot):
@@ -2007,7 +2007,7 @@ function finishStroke(raw) {
   // shortest stroke kept: 14 px on screen, but never more than 1 1/2" (walls: their thickness)
   const minLen = Math.max(Math.min(14 / doc.view.scale, 1), prefs.tool === 'wall' ? prefs.wallThick : 0);
   if (polylineLength(result.pts) < minLen) return; // an accidental touch, not a stroke
-  if (contourMode && prefs.tool === 'line') { const pts = result.pts.map((q) => [q[0], q[1]]); setTimeout(() => addContour(pts), 0); return; }
+  if (contourMode && prefs.tool === 'line') { const pts = result.pts.map((q) => [q[0], q[1]]); if (contourMode === 'revise') reviseContour(pts); else setTimeout(() => addContour(pts), 0); return; }
   if (prefs.tool === 'wall' && !prefs.wallPartial) ensureCeiling();
   // (a short stroke that snapped back onto itself: nothing to keep)
   {
@@ -5138,7 +5138,24 @@ $('#btn-floorjump').addEventListener('click', () => { const o = jumpFloor(); if 
 let groundPick = false;
 // Contours: drawn with the Line tool (straight or curved) while contourMode is on; each asks its
 // level as a true elevation (the main floor's datum, 100'-0" say), kept from the main floor as spots are.
-let contourMode = false;
+let contourMode = false; // 'existing' (drawing the site as it is) or 'revise' (reshaping them around the building)
+// A revised contour: it starts on the contour it revises (or ends on it, drawn the other way), takes
+// its level, and ending back on it replaces the stretch between. Its ends are put right on it.
+function reviseContour(pts) {
+  const cs = doc.elements.filter((e) => e.type === 'contour');
+  const reach = Math.max(24, 20 / doc.view.scale);
+  const nearest = (p) => { let best = null; for (const c of cs) { const h = closestOnPolyline(p, c.pts); if (h.d <= reach && (!best || h.d < best.h.d)) best = { c, h }; } return best; };
+  let a = nearest(pts[0]), b = nearest(pts[pts.length - 1]);
+  if (!a && !b) { toast('Start a revised contour on the contour it changes (and end it back on that contour to replace the part between)', 6000); requestRender(); return; }
+  if (!a) { pts = pts.slice().reverse(); [a, b] = [b, null]; }
+  const byId = byIdMap(), z = contourZ(a.c, byId);
+  if (b && b.c.id !== a.c.id && Math.abs(contourZ(b.c, byId) - z) > 0.01) { toast(`That runs from the ${fmtElev(z + mainLevel())} contour to the ${fmtElev(contourZ(b.c, byId) + mainLevel())} one: a contour keeps one level. Start and end it on the same contour.`, 6000); requestRender(); return; }
+  pts = pts.map((q) => [q[0], q[1]]);
+  pts[0] = a.h.point.slice(0, 2);
+  if (b && b.c.id === a.c.id) pts[pts.length - 1] = b.h.point.slice(0, 2);
+  else if (b) pts[pts.length - 1] = b.h.point.slice(0, 2); // (onto another piece of the same level: joined, nothing replaced)
+  commit([...doc.elements, { id: uid(), type: 'contour', rev: true, of: a.c.id, pts, z }]);
+}
 function askContourLevel(cur) {
   const ml = mainLevel(), def = cur != null ? cur + ml : prefs.lastContour != null ? prefs.lastContour : ml - 12;
   const a = prompt(`Contour elevation (the main floor is FF ${fmtElev(ml)}; e.g. ${fmtElev(ml - 18)})`, fmtElev(def));
@@ -5310,7 +5327,8 @@ function openLevelsPanel() {
   row(btn(groundPick ? 'Tap the drawing…' : '+ Ground spot', () => { groundPick = true; levelsPanel.hidden = true; toast('Tap a corner of the building (or anywhere) to set the ground level there'); }),
     ...(spots.length ? [btn(`Remove ${spots.length} spot${spots.length > 1 ? 's' : ''}`, () => { if (confirm('Remove all the ground spots? (The ground goes back to flat at the main floor.)')) { commit(doc.elements.filter((e) => e.type !== 'spot')); openLevelsPanel(); } }, 'danger')] : []));
   const contours = doc.elements.filter((e) => e.type === 'contour');
-  row(btn('+ Contours', () => { levelsPanel.hidden = true; setTool('line'); contourMode = true; renderOptions(); requestRender(); toast('Draw a contour line (straight or curved), then type its elevation. Draw as many as you like; Done when finished.', 6000); }),
+  row(btn('+ Existing contours', () => { levelsPanel.hidden = true; setTool('line'); contourMode = 'existing'; renderOptions(); requestRender(); toast('Draw the contours as the site is now, as if the building weren\'t there: each line, then its elevation. Done when finished.', 6000); }),
+    ...(contours.length ? [btn('Revise contours', () => { levelsPanel.hidden = true; setTool('line'); contourMode = 'revise'; renderOptions(); requestRender(); toast('Existing contours are dotted. Draw each revised contour from the one it changes, around the building, and back onto it: the part it replaces goes faint.', 7000); })] : []),
     ...(contours.length ? [btn(prefs.showContours === false ? 'Show contours' : 'Hide contours', () => { prefs.showContours = prefs.showContours === false; if (!prefs.showContours) selection.forEach((id) => { const e = doc.elements.find((x) => x.id === id); if (e && e.type === 'contour') selection.delete(id); }); savePrefs(); openLevelsPanel(); renderOptions(); requestRender(); })] : []));
   hint(contours.length ? `${contours.length} contour${contours.length > 1 ? 's' : ''}: the ground runs straight from one to the next (spots adjust it nearby), in elevations and 3D. Select one to change its elevation; reshape it with Stretch.` : 'Contour lines set the ground\'s shape around the building, as on a site plan: each has its elevation (the main floor is the datum).');
   row(btn(prefs.showSpots === false ? 'Show ground spots' : 'Hide ground spots', () => { prefs.showSpots = prefs.showSpots === false; if (!prefs.showSpots) selection.forEach((id) => { const e = doc.elements.find((x) => x.id === id); if (e && e.type === 'spot') selection.delete(id); }); savePrefs(); openLevelsPanel(); renderOptions(); requestRender(); }),
@@ -7096,8 +7114,8 @@ function renderOptionsBar() {
     case 'line':
       if (contourMode) {
         seg([['straight', 'Straight'], ['curve', 'Curve']], () => (prefs.lineKind === 'curve' ? 'curve' : 'straight'), (v) => { prefs.lineKind = v; savePrefs(); renderOptions(); });
-        button('Done', () => { contourMode = false; renderOptions(); requestRender(); });
-        label('Contours: draw each one, then type its elevation');
+        button('Done', () => { contourMode = false; setTool('select'); renderOptions(); requestRender(); });
+        label(contourMode === 'revise' ? 'Revising: start on a dotted contour, go around, end back on it' : 'Existing contours: draw each one, then type its elevation');
         break;
       }
       toolPopButton('line', box);
@@ -7638,9 +7656,9 @@ function renderOptionsBar() {
         break;
       }
       if (sel.length === 1 && types.has('contour')) {
-        const x = sel[0];
-        label(`Contour ${fmtElev((x.z || 0) + mainLevel())}`);
-        button('Elevation…', () => { const z = askContourLevel(x.z || 0); if (z != null) updateSelected((e) => ({ ...e, z })); });
+        const x = sel[0], zx = contourZ(x, byIdMap());
+        label(`${x.rev ? 'Revised contour' : 'Contour'} ${fmtElev(zx + mainLevel())}`);
+        if (!x.rev || !doc.elements.some((e) => e.id === x.of)) button('Elevation…', () => { const z = askContourLevel(zx); if (z != null) updateSelected((e) => ({ ...e, z })); });
         button('Delete', deleteSelection, 'danger');
         break;
       }
