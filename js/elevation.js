@@ -262,6 +262,16 @@ function rulesFor(roofs, floors, centers, floorOfId) {
   // it, so its top comes out level and it meets the roof structure above it (a parapet's band
   // over it is drawn by the roof).
   const shortTops = new Map();
+  // whether another wall on its floor meets either end of it
+  const wallsOf = new Map(floors.map((fl) => [fl, fl.elements.filter((e) => e.type === 'wall' && centers.has(e.id))]));
+  const joined = (w, c) => {
+    const fl = floorOfId.get(w.id) || floors[0], ends = [c[0], c[c.length - 1]];
+    return (wallsOf.get(fl) || []).some((o) => {
+      if (o.id === w.id || o.partial || o.h > 0) return false;
+      const oc = centers.get(o.id), r = (o.thick || 6) / 2 + (w.thick || 6) / 2 + 1;
+      return ends.some((e) => oc.some((q, i) => i + 1 < oc.length && segDist(e, q, oc[i + 1]) <= r));
+    });
+  };
   const shortTop = (w) => {
     if (shortTops.has(w.id)) return shortTops.get(w.id);
     // (short: under 5' long, or a small closed shape like a column's box: under 4' across)
@@ -269,6 +279,7 @@ function rulesFor(roofs, floors, centers, floorOfId) {
     const xs = c.map((q) => q[0]), ys = c.map((q) => q[1]), across = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
     let v;
     if (L >= 60 && across >= 48) v = undefined; // (not short)
+    else if (joined(w, c)) v = undefined; // (a stub of wall joined to others is a wall, not a column)
     else {
       const pts = [...c, ...offsetPolyline(c, w.thick / 2, false), ...offsetPolyline(c, -w.thick / 2, false)];
       const tops = pts.map((q) => (underRoof(roofs, q, w.thick + 5) ? ceilingAt(q, w.thick + 5) : null)).filter((z) => z != null);
@@ -300,8 +311,16 @@ function rulesFor(roofs, floors, centers, floorOfId) {
     return followRoofs.length && underRoof(followRoofs, q, 0) ? ceilingAt(q, 0, followRoofs) : null;
   };
   // Along the outside of a roof (its plate line) a wall bears the roof: it rises to meet it (an eave, a gable's rake).
-  const bearsRoof = (w, p) => roofs.some((rf) => { const P = roofGeometry(rf).plateLine; return P.some((a, i) => segDist(p, a, P[(i + 1) % P.length]) <= w.thick + 2); });
-  return { roofs, floors, centers, floorOfId, anyCeil, shortTop, parapetTopAlong, bearsRoof, roofTopAt, ceilingOver };
+  // (u: the wall's direction: only a wall running along that edge, not one ending against it)
+  const bearsRoof = (w, p, u) => roofs.some((rf) => {
+    const P = roofGeometry(rf).plateLine;
+    return P.some((a, i) => {
+      const b = P[(i + 1) % P.length], v = [b[0] - a[0], b[1] - a[1]], L = Math.hypot(v[0], v[1]) || 1;
+      if (u && Math.abs(u[0] * v[1] - u[1] * v[0]) / ((Math.hypot(u[0], u[1]) || 1) * L) > 0.5) return false;
+      return segDist(p, a, b) <= w.thick + 2;
+    });
+  });
+  return { roofs, floors, centers, floorOfId, anyCeil, shortTop, parapetTopAlong, bearsRoof, roofTopAt, ceilingOver, ceilingAt };
 }
 // A full-height wall's top at plan point p (u: the wall's direction there; bot, top: its floor and
 // its own top without roofs or ceilings).
@@ -320,13 +339,22 @@ export function wallTopAt(HR, w, p, u, bot, top) {
   }
   if (roofs.length) {
     const pt = parapetTopAlong(w, p, u, w.thick + 2);
-    if (pt != null) return pt;
+    // (unless a higher roof bears on it there: where a low roof's parapet meets a taller roof's
+    // edge, the wall carries on straight up to that roof)
+    if (pt != null) { const hi = HR.ceilingAt(p, w.thick + 1); return hi != null && hi > pt ? hi : pt; }
   }
-  let z = roofs.length && bearsRoof(w, p) ? roofTopAt(w, p, 0, u) : null;
+  let z = roofs.length && bearsRoof(w, p, u) ? roofTopAt(w, p, 0, u) : null;
   // the ceilings on its two sides
   const cc = centers.get(w.id), c = closestOnPolyline(p, cc);
   const a = cc[c.seg], b = cc[Math.min(c.seg + 1, cc.length - 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
   const nn = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L], reach = w.thick / 2 + 1.5;
+  // (at an end, look from just inside it: the end of a wall stopped against another sits on that
+  // wall's face, where the ceiling beyond it would otherwise count)
+  for (const [e, f] of [[cc[0], cc[1]], [cc[cc.length - 1], cc[cc.length - 2]]]) {
+    if (!f || Math.hypot(c.point[0] - e[0], c.point[1] - e[1]) >= reach) continue;
+    const Lf = Math.hypot(f[0] - e[0], f[1] - e[1]) || 1, k = Math.min(reach, Lf / 2);
+    c.point = [e[0] + ((f[0] - e[0]) / Lf) * k, e[1] + ((f[1] - e[1]) / Lf) * k];
+  }
   const fl = floorOfId.get(w.id) || floors[0];
   for (const sd of [1, -1]) {
     const q = [c.point[0] + nn[0] * sd * reach, c.point[1] + nn[1] * sd * reach];

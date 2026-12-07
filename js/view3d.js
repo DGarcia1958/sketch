@@ -71,8 +71,23 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
   // A length of wall along its centreline c, h either side, from botFn(p) to topFn(p) (plan points).
   // (where its top varies, it's stepped every foot so it follows a roof or sloped ceiling)
   const strip = (c, closed, h, botFn, topFn, caps) => {
-    const P = varying ? resample(c, 12) : c.map((q) => [q[0], q[1]]);
+    let P = varying ? resample(c, 12) : c.map((q) => [q[0], q[1]]);
     if (P.length < 2) return;
+    // (where the top jumps between two steps, as where a low roof's parapet meets a taller roof,
+    // find the jump and put a step either side of it, so the wall rises straight up there)
+    if (varying && !closed) {
+      const out = [P[0]];
+      for (let i = 0; i + 1 < P.length; i++) {
+        let a = P[i], b = P[i + 1];
+        const za = topFn(a), zb = topFn(b), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        if (Math.abs(za - zb) > 1 && Math.abs(topFn(m) - (za + zb) / 2) > 0.5) {
+          for (let k = 0; k < 12 && segLen(a, b) > 0.1; k++) { const q = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (Math.abs(topFn(q) - za) < Math.abs(topFn(q) - zb)) a = q; else b = q; }
+          out.push(a, b);
+        }
+        out.push(P[i + 1]);
+      }
+      P = out;
+    }
     const L = offsetPolyline(P, h, closed), R = offsetPolyline(P, -h, closed);
     const zb = P.map(botFn), zt = P.map(topFn);
     for (let i = 0; i + 1 < P.length; i++) {
