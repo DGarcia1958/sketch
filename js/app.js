@@ -717,6 +717,15 @@ function render() {
     const px0 = f.x0 - L.win.x * R, py0 = f.y0 - L.win.y * R, pW = L.pw * R, pH = L.ph * R;
     const a = toWorld(0, 0), b = toWorld(W, H);
     ctx.save();
+    if (viewPick) {
+      // drawing a view's area: the sheets step aside (outlines only), so all of the drawing shows,
+      // including any part lying under a sheet; the areas other views show stay outlined
+      ctx.setLineDash([10 / v.scale, 6 / v.scale]); ctx.strokeStyle = 'rgba(255,209,102,0.45)'; ctx.lineWidth = 1.2 / v.scale;
+      for (const o of sheetsOf()) { const r = sheetRect(exportLayout(o)); ctx.strokeRect(r.x0, r.y0, r.w, r.h); }
+      ctx.setLineDash([6 / v.scale, 4 / v.scale]); ctx.strokeStyle = 'rgba(255,209,102,0.6)';
+      for (const w of curSheet().views || []) if (w.id !== viewPick.id) ctx.strokeRect(w.src.x0, w.src.y0, w.src.x1 - w.src.x0, w.src.y1 - w.src.y0);
+      ctx.restore();
+    } else {
     ctx.beginPath(); ctx.rect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.rect(px0, py0, pW, pH);
     ctx.fillStyle = 'rgba(4,14,32,0.6)'; ctx.fill('evenodd');
     // the sheet's margins and title block area, as they will print
@@ -746,6 +755,7 @@ function render() {
     ctx.setLineDash([8 / v.scale, 5 / v.scale]); ctx.strokeStyle = COLORS.select; ctx.lineWidth = 2 / v.scale;
     ctx.strokeRect(f.x0, f.y0, f.x1 - f.x0, f.y1 - f.y0);
     ctx.restore();
+    }
   }
   // Snap indicator (pen hover or stroke start)
   if (snapMark) {
@@ -1428,11 +1438,11 @@ canvas.addEventListener('pointerdown', (e) => {
       startSelectDrag(wp, [sx, sy]);
       break;
     case 'export': {
+      // drawing the area for a view (anywhere, sheets included: they step aside meanwhile)
+      if (viewPick) { drag = { kind: 'viewPick', start: wp, cur: wp }; break; }
       // a tap on another sheet makes it the one being set up
       const other = sheetsOf().find((x) => x.id !== curSheet().id && (() => { const r = sheetRect(exportLayout(x)); return wp[0] >= r.x0 && wp[0] <= r.x0 + r.w && wp[1] >= r.y0 && wp[1] <= r.y0 + r.h; })());
       if (other) { curSheetId = other.id; curViewId = null; viewPick = null; exportReady = null; renderOptions(); requestRender(); break; }
-      // drawing the area for a view
-      if (viewPick) { drag = { kind: 'viewPick', start: wp, cur: wp }; break; }
       // a view: its box on the sheet moves it on the paper; the outline of its area moves what it shows
       { const L0 = exportLayout(), vs = curSheet().views || [];
         // a detail bubble's tag drags on its own (any sheet's view whose bubble shows here)
