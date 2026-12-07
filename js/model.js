@@ -393,7 +393,7 @@ export function transformElement(el, f) {
     return { ...el, p, angle: Math.atan2(q[1] - p[1], q[0] - p[0]) };
   }
   if (el.type === 'patio') return { ...el, pts: el.pts.map(mapPt), ...(el.mark ? { mark: mapPt(el.mark) } : {}) };
-  if (el.type === 'area' || el.type === 'zone' || el.type === 'void') return { ...el, pts: el.pts.map(mapPt) };
+  if (el.type === 'area' || el.type === 'zone' || el.type === 'void' || el.type === 'roof' || el.type === 'ceiling') return { ...el, pts: el.pts.map(mapPt) }; // (a roof's edges and low side, and a ceiling's low edge, are by side number: they go with their sides)
   if (el.type === 'scalebar') return { ...el, p: f(el.p) }; // (it stays level)
   if (el.type === 'spot' || el.type === 'flmark') return { ...el, p: f(el.p) };
   if (el.type === 'elev' || el.type === 'planref') {
