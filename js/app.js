@@ -816,7 +816,7 @@ function drawSelection(els) {
           H2.lineWidth = el.thick + 8 / s; H2.stroke();
         }
       }
-    } else if (el.type === 'line') {
+    } else if (el.type === 'line' || el.type === 'contour') {
       pathPolyline(H2, el.pts, false);
       H2.lineCap = 'round'; H2.lineWidth = ((LINE_WEIGHTS[el.weight] || 2) + 8) / s; H2.stroke(); H2.lineCap = 'butt';
     } else if (el.type === 'text' || el.type === 'furn' || el.type === 'area' || el.type === 'stair' || el.type === 'void') {
