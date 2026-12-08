@@ -266,7 +266,7 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
   const g0 = pos.length / 3;
   if (!shaped) quad([x0 - pad, y0 - pad, gz], [x1 + pad, y0 - pad, gz], [x1 + pad, y1 + pad, gz], [x0 - pad, y1 + pad, gz], MAT.ground);
   else terrain(x0 - pad, -(y1 + pad), x1 + pad, -(y0 - pad));
-  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), mat: new Float32Array(mat), box: { x0, y0, z0: Math.min(z0, lowest), x1, y1, z1 }, lowest, levels: floors.map((f) => f.level || 0), nGround: pos.length / 3 - g0, shaped: shaped && !G.flat };
+  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), mat: new Float32Array(mat), box: { x0, y0, z0: Math.min(z0, lowest), x1, y1, z1 }, lowest, levels: floors.map((f) => f.level || 0), nGround: pos.length / 3 - g0, shaped: shaped && !G.flat, groundBox: [x0 - pad, -(y1 + pad), x1 + pad, -(y0 - pad)] };
 
   // The shaped ground over a plan rectangle: a grid following the ground's level, smooth-shaded,
   // dropping under the lowest floor (whose floor is a slab at its level, inside its walls)

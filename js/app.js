@@ -19,7 +19,7 @@ import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, p
 import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
 import { saveDrawing, getDrawing, deleteDrawing, listDrawings, requestPersistence } from './store.js';
-import { create3DView } from './view3d.js';
+import { create3DView, buildScene } from './view3d.js';
 import { groundModel, contourZ } from './ground.js';
 
 const $ = (s) => document.querySelector(s);
@@ -393,6 +393,19 @@ function render() {
   }
   // a reference elevation on top (thin, so where nothing changed it sits inside the lines; never printed)
   if (!exporting && refTop) drawRefElevations(els, true);
+  // drawing contours: the edge of the 3D model's ground, dashed, so the contours can be carried
+  // past it (beyond them, the ground there is only guessed)
+  if (contourMode && !exporting) {
+    if (!contourBox) { try { ensureFloors(doc); const sc = buildScene({ ...siteOf(doc), contours: [], spots: [] }); contourBox = (sc && sc.groundBox) || 'none'; } catch (err) { contourBox = 'none'; } }
+    if (contourBox !== 'none') {
+      const [a0, b0, a1, b1] = contourBox;
+      ctx.save(); ctx.setLineDash([14 / v.scale, 8 / v.scale]); ctx.strokeStyle = 'rgba(147,197,253,0.9)'; ctx.lineWidth = 1.5 / v.scale;
+      ctx.strokeRect(a0, b0, a1 - a0, b1 - b0);
+      ctx.setLineDash([]); ctx.fillStyle = 'rgba(147,197,253,0.95)'; ctx.font = `${12 / v.scale}px -apple-system, Helvetica, sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+      ctx.fillText('Edge of 3D ground: carry contours past it', a0 + 6 / v.scale, b0 - 4 / v.scale);
+      ctx.restore();
+    }
+  }
   drawSelection(els);
   // a roof's corner that turns inward (while one is dragged there, and for a while after)
   if (roofBad && (roofBad.live || performance.now() < roofBad.until)) {
@@ -5138,6 +5151,7 @@ $('#btn-floorjump').addEventListener('click', () => { const o = jumpFloor(); if 
 let groundPick = false;
 // Contours: drawn with the Line tool (straight or curved) while contourMode is on; each asks its
 // level as a true elevation (the main floor's datum, 100'-0" say), kept from the main floor as spots are.
+let contourBox = null; // (the 3D model's ground, while drawing contours: worked out once each time)
 let contourMode = false; // 'existing' (drawing the site as it is) or 'revise' (reshaping them around the building)
 // A revised contour: it starts on the contour it revises (or ends on it, drawn the other way), takes
 // its level, and ending back on it replaces the stretch between. Its ends are put right on it.
@@ -5327,8 +5341,8 @@ function openLevelsPanel() {
   row(btn(groundPick ? 'Tap the drawing…' : '+ Ground spot', () => { groundPick = true; levelsPanel.hidden = true; toast('Tap a corner of the building (or anywhere) to set the ground level there'); }),
     ...(spots.length ? [btn(`Remove ${spots.length} spot${spots.length > 1 ? 's' : ''}`, () => { if (confirm('Remove all the ground spots? (The ground goes back to flat at the main floor.)')) { commit(doc.elements.filter((e) => e.type !== 'spot')); openLevelsPanel(); } }, 'danger')] : []));
   const contours = doc.elements.filter((e) => e.type === 'contour');
-  row(btn('+ Existing contours', () => { levelsPanel.hidden = true; setTool('line'); contourMode = 'existing'; renderOptions(); requestRender(); toast('Draw the contours as the site is now, as if the building weren\'t there: each line, then its elevation. Done when finished.', 6000); }),
-    ...(contours.length ? [btn('Revise contours', () => { levelsPanel.hidden = true; setTool('line'); contourMode = 'revise'; renderOptions(); requestRender(); toast('Existing contours are dotted. Draw each revised contour from the one it changes, around the building, and back onto it: the part it replaces goes faint.', 7000); })] : []),
+  row(btn('+ Existing contours', () => { levelsPanel.hidden = true; setTool('line'); contourMode = 'existing'; contourBox = null; renderOptions(); requestRender(); toast('Draw the contours as the site is now, as if the building weren\'t there: each line, then its elevation. Done when finished.', 6000); }),
+    ...(contours.length ? [btn('Revise contours', () => { levelsPanel.hidden = true; setTool('line'); contourMode = 'revise'; contourBox = null; renderOptions(); requestRender(); toast('Existing contours are dotted. Draw each revised contour from the one it changes, around the building, and back onto it: the part it replaces goes faint.', 7000); })] : []),
     ...(contours.length ? [btn(prefs.showContours === false ? 'Show contours' : 'Hide contours', () => { prefs.showContours = prefs.showContours === false; if (!prefs.showContours) selection.forEach((id) => { const e = doc.elements.find((x) => x.id === id); if (e && e.type === 'contour') selection.delete(id); }); savePrefs(); openLevelsPanel(); renderOptions(); requestRender(); })] : []));
   hint(contours.length ? `${contours.length} contour${contours.length > 1 ? 's' : ''}: the ground runs straight from one to the next (spots adjust it nearby), in elevations and 3D. Select one to change its elevation; reshape it with Stretch.` : 'Contour lines set the ground\'s shape around the building, as on a site plan: each has its elevation (the main floor is the datum).');
   row(btn(prefs.showSpots === false ? 'Show ground spots' : 'Hide ground spots', () => { prefs.showSpots = prefs.showSpots === false; if (!prefs.showSpots) selection.forEach((id) => { const e = doc.elements.find((x) => x.id === id); if (e && e.type === 'spot') selection.delete(id); }); savePrefs(); openLevelsPanel(); renderOptions(); requestRender(); }),

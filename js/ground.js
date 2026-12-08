@@ -1,9 +1,10 @@
 // The ground: its level at any plan point, from the contour lines and ground spots (both given from
 // the main floor, as patios are).
 //
-// Between contours, the ground runs straight from the nearest contour to the nearest one of another
-// level on the far side of the point (the way a surveyor reads them); past the last contour, or
-// inside the top of a hill, it stays at that contour's level. A spot pulls the ground to its own
+// Through the contours, the ground is the smoothest surface that passes along each at its level
+// (bending as little as it can, as surveyors' terrain models do): slopes carry across the
+// contours without a crease, and past the highest or lowest one the ground goes on up or down,
+// easing off further out. A spot pulls the ground to its own
 // level where it is, the pull fading out over five feet or so. With no contours, the ground runs
 // smoothly between the spots (each weighted by how near it is); with neither, it's flat at the
 // main floor.
@@ -11,6 +12,7 @@
 // groundModel(spots, contours) gives { length, at(p) }: length counts both (none: no ground set).
 
 const REACH = 60; // (how far a spot's pull carries, roughly: half of it at this distance)
+const TENSION = 480; // (how far past the contours a slope carries on before it eases off, roughly)
 
 function segsOf(pts) {
   const out = [];
@@ -126,16 +128,12 @@ function buildGround(spots, contours) {
   contours = contourSets(contours).pieces; // (the finished ground: revisions in, what they replace out)
   const C = (contours || []).filter((c) => c && c.pts && c.pts.length >= 2 && Number.isFinite(c.z)).map((c) => ({ z: c.z, segs: segsOf(c.pts) }));
   if (!C.length) return { length: S.length, contours: 0, at: (p) => (S.length ? spotsOnly(S, p) : 0) };
-  // The ground as a smooth surface held at each contour's level wherever the contour runs, and as
-  // even as it can be between them (each point the average of its neighbours, worked out on a grid
-  // over the contours and well past them): it runs evenly from one contour to the next, follows
-  // them round the building, and past the last one levels off. Read between grid points.
+  // (worked out on a grid over the contours and some way past them, read between grid points)
   let X0 = Infinity, Y0 = Infinity, X1 = -Infinity, Y1 = -Infinity;
   for (const c of C) for (const g of c.segs) { X0 = Math.min(X0, g[0], g[2]); Y0 = Math.min(Y0, g[1], g[3]); X1 = Math.max(X1, g[0], g[2]); Y1 = Math.max(Y1, g[1], g[3]); }
-  const M = Math.max(600, 0.5 * Math.max(X1 - X0, Y1 - Y0));
+  const M = Math.max(360, 0.15 * Math.max(X1 - X0, Y1 - Y0));
   X0 -= M; Y0 -= M; X1 += M; Y1 += M;
-  // (solved first on a grid four times coarser, then twice, each a start for the next: far quicker)
-  const solve = (cell, coarse) => {
+  const solve = (cell) => {
     const nx = Math.ceil((X1 - X0) / cell) + 1, ny = Math.ceil((Y1 - Y0) / cell) + 1;
     const Z = new Float64Array(nx * ny), fixed = new Uint8Array(nx * ny), sum = new Float64Array(nx * ny), cnt = new Uint16Array(nx * ny);
     // (each contour marks the grid points it passes closest to)
@@ -147,30 +145,66 @@ function buildGround(spots, contours) {
       }
     }
     for (let k = 0; k < nx * ny; k++) if (cnt[k]) { Z[k] = sum[k] / cnt[k]; fixed[k] = 1; }
-    if (coarse) {
-      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; if (!fixed[k]) Z[k] = coarse.at([X0 + i * cell, Y0 + j * cell]); }
-    } else {
-      // (a start: each free point at the level of the nearest marked one, spread out ring by ring)
-      let ring = []; const got = new Uint8Array(nx * ny);
-      for (let k = 0; k < nx * ny; k++) if (fixed[k]) { got[k] = 1; ring.push(k); }
-      while (ring.length) { const nxt = []; for (const k of ring) { const i = k % nx; for (const m of [i > 0 ? k - 1 : -1, i < nx - 1 ? k + 1 : -1, k >= nx ? k - nx : -1, k < nx * (ny - 1) ? k + nx : -1]) if (m >= 0 && !got[m]) { got[m] = 1; Z[m] = Z[k]; nxt.push(m); } } ring = nxt; }
-    }
-    // (then evened out: each free point toward the average of its neighbours, over and over)
-    const W = 1.85;
-    for (let it = 0; it < 3000; it++) {
-      let moved = 0;
-      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-        const k = j * nx + i;
-        if (fixed[k]) continue;
-        let a = 0, n = 0;
-        if (i > 0) { a += Z[k - 1]; n++; } if (i < nx - 1) { a += Z[k + 1]; n++; }
-        if (j > 0) { a += Z[k - nx]; n++; } if (j < ny - 1) { a += Z[k + nx]; n++; }
-        const d = (a / n - Z[k]) * W;
-        Z[k] += d;
-        if (Math.abs(d) > moved) moved = Math.abs(d);
+    // (the rest of the points set where the ground bends least overall: the bend measured across
+    // three points each way and diagonally, plus a little pull toward level (TENSION) so far from
+    // the contours a slope eases off rather than running on forever; at the grid's edge only what
+    // lies inside counts, so slopes carry out to it)
+    const tw = (cell / TENSION) ** 2;
+    // (the measures touching a point make one fixed recipe of its neighbours: worked out once for
+    // each kind of place, middle or near an edge, then reused)
+    const recipes = new Map();
+    const recipeAt = (i, j) => {
+      const key = `${Math.min(i, 2)},${Math.min(nx - 1 - i, 2)},${Math.min(j, 2)},${Math.min(ny - 1 - j, 2)}`;
+      let R = recipes.get(key);
+      if (R) return R;
+      const co = new Map();
+      const add = (w, pts) => {
+        if (pts.some(([ii, jj]) => ii < 0 || jj < 0 || ii >= nx || jj >= ny)) return;
+        const ck = pts.reduce((t, [ii, jj, c]) => (ii === i && jj === j ? t + c : t), 0);
+        for (const [ii, jj, c] of pts) { const o = (jj - j) * nx + (ii - i); co.set(o, (co.get(o) || 0) + w * ck * c); }
+      };
+      for (let o = -1; o <= 1; o++) {
+        add(1, [[i + o - 1, j, 1], [i + o, j, -2], [i + o + 1, j, 1]]);
+        add(1, [[i, j + o - 1, 1], [i, j + o, -2], [i, j + o + 1, 1]]);
       }
-      if (moved < 0.01) break;
+      for (const [p, q] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) add(2, [[i + p, j + q, 1], [i + p + 1, j + q, -1], [i + p, j + q + 1, -1], [i + p + 1, j + q + 1, 1]]);
+      for (const o of [-1, 0]) { add(tw, [[i + o, j, -1], [i + o + 1, j, 1]]); add(tw, [[i, j + o, -1], [i, j + o + 1, 1]]); }
+      const diag = co.get(0) || 0; co.delete(0);
+      R = { diag, off: Int32Array.from(co.keys()), v: Float64Array.from(co.values()) };
+      recipes.set(key, R);
+      return R;
+    };
+    const rec = [];
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) rec.push(recipeAt(i, j));
+    const N = nx * ny;
+    // (solved outright: the free points' equations make a banded system, factored once)
+    const B = 2 * nx + 2, L = new Float64Array(N * (B + 1)), rhs = new Float64Array(N); // L[k*(B+1) + (k-j)] for j in k-B..k
+    for (let k = 0; k < N; k++) {
+      if (fixed[k]) { L[k * (B + 1)] = 1; rhs[k] = Z[k]; continue; }
+      const R = rec[k];
+      L[k * (B + 1)] = R.diag;
+      for (let m = 0; m < R.off.length; m++) {
+        const o = R.off[m], q = k + o;
+        if (fixed[q]) rhs[k] -= R.v[m] * Z[q];
+        else if (o < 0) L[k * (B + 1) - o] = R.v[m];
+      }
     }
+    // Cholesky, in the band
+    for (let k = 0; k < N; k++) {
+      const kb = k * (B + 1);
+      for (let j = Math.max(0, k - B); j < k; j++) {
+        const jb = j * (B + 1);
+        let t = L[kb + (k - j)];
+        for (let i = Math.max(0, k - B); i < j; i++) t -= L[kb + (k - i)] * L[jb + (j - i)];
+        L[kb + (k - j)] = t / L[jb];
+      }
+      let t = L[kb];
+      for (let i = Math.max(0, k - B); i < k; i++) t -= L[kb + (k - i)] ** 2;
+      L[kb] = Math.sqrt(Math.max(t, 1e-12));
+    }
+    const y = new Float64Array(N);
+    for (let k = 0; k < N; k++) { let t = rhs[k]; for (let i = Math.max(0, k - B); i < k; i++) t -= L[k * (B + 1) + (k - i)] * y[i]; y[k] = t / L[k * (B + 1)]; }
+    for (let k = N - 1; k >= 0; k--) { let t = y[k]; for (let i = k + 1; i <= Math.min(N - 1, k + B); i++) t -= L[i * (B + 1) + (i - k)] * Z[i]; Z[k] = t / L[k * (B + 1)]; }
     const at = (p) => {
       const fx = Math.max(0, Math.min(nx - 1.001, (p[0] - X0) / cell)), fy = Math.max(0, Math.min(ny - 1.001, (p[1] - Y0) / cell));
       const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, k = j * nx + i;
@@ -178,8 +212,7 @@ function buildGround(spots, contours) {
     };
     return { at };
   };
-  const fine = Math.max(12, Math.sqrt(((X1 - X0) * (Y1 - Y0)) / 60000));
-  const surface = solve(fine, solve(fine * 2, solve(fine * 4, null)));
+  const surface = solve(Math.max(24, Math.sqrt(((X1 - X0) * (Y1 - Y0)) / 12000)));
   const fromContours = surface.at;
   // each spot: how far it sits off the contours' ground
   const R = S.map((s) => ({ p: s.p, r: s.z - fromContours(s.p) }));
