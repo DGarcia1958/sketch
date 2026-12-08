@@ -12,6 +12,7 @@ import { prepareWalls, preparePartialWalls } from './render.js';
 import { heightRules, wallTopAt, floorFootprint } from './elevation.js';
 import { roofSolids, roofGeometry } from './roof.js';
 import { groundModel } from './ground.js';
+import { patioZ } from './patio.js';
 
 const DOOR_HEAD = 80, WIN_SILL = 36, WIN_HEAD = 84, EYE = 64;
 const MAT = { wall: 0, roof: 1, roofEdge: 2, ceiling: 3, ground: 4, terrain: 5 }; // (terrain: the shaped ground, gridded)
@@ -46,7 +47,12 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
   const tallOf = (w) => { const f = floorOf(w); return w.h > 0 ? w.h : f.height > 0 ? f.height : H; };
   // The ground (contours and spots, given from the main floor): with any, it's shaped, and the
   // walls of the lowest floor run down to it as a foundation where it falls away below the floor
-  const G = groundModel(site.spots, site.contours), shaped = G.length > 0;
+  const patios = (site.patios || []).filter((pa) => pa.pts && pa.pts.length >= 3);
+  let G = groundModel(site.spots, site.contours);
+  // (no contours or spots, but patios: the ground lies flat at the patios' level, as in elevations,
+  // when that's below the floor)
+  if (!G.length && patios.length) { const g0 = Math.min(0, Math.max(...patios.map((pa) => pa.level || 0))); G = { length: 1, at: () => g0, flat: true }; }
+  const shaped = G.length > 0;
   const lowLv = Math.min(...floors.map((f) => f.level || 0));
   const varying = shaped || roofs.length > 0 || floors.some((f) => f.elements.some((e) => e.type === 'ceiling' || (e.type === 'wall' && e.under)));
   const footAt = (w, p) => { const b = baseAt(w, p); return shaped && (floorOf(w).level || 0) <= lowLv + 1 ? Math.min(b, G.at(p)) : b; };
@@ -227,13 +233,40 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
     }
   }
 
+  // Patios and decks: a patio is a slab, its top as set (sloping to drain), its sides down to the
+  // ground (at least its thickness); a deck is its top and framing band, open under, on posts at
+  // its corners down to the ground
+  for (const pa of patios) {
+    const P = pa.pts, n = P.length, top = (q) => patioZ(pa, q), deck = pa.kind === 'deck';
+    const band = deck ? pa.deckThick ?? 12 : pa.thick || 4;
+    const under = (q) => (deck ? top(q) - band : Math.min(top(q) - band, G.at(q)));
+    poly(P.map((q) => P3(q, top(q))), MAT.ceiling);
+    if (deck) poly(P.map((q) => P3(q, top(q) - band)), MAT.wall);
+    for (let i = 0; i < n; i++) {
+      const a = P[i], b = P[(i + 1) % n], k = Math.max(1, Math.ceil(segLen(a, b) / 12));
+      for (let j = 0; j < k; j++) {
+        const q0 = [a[0] + ((b[0] - a[0]) * j) / k, a[1] + ((b[1] - a[1]) * j) / k], q1 = [a[0] + ((b[0] - a[0]) * (j + 1)) / k, a[1] + ((b[1] - a[1]) * (j + 1)) / k];
+        quad(P3(q0, under(q0)), P3(q1, under(q1)), P3(q1, top(q1)), P3(q0, top(q0)), MAT.wall);
+      }
+    }
+    if (deck) for (let i = 0; i < n; i++) {
+      // (a post, 6" square, just in from each corner, from the framing down to the ground)
+      const q = P[i], c = [0, 0]; for (const r of P) { c[0] += r[0] / n; c[1] += r[1] / n; }
+      const L = segLen(q, c) || 1, m = [q[0] + ((c[0] - q[0]) / L) * 6, q[1] + ((c[1] - q[1]) / L) * 6];
+      const zt = top(m) - band, zb = Math.min(G.at(m), zt);
+      if (zt - zb < 1) continue;
+      const sq = [[m[0] - 3, m[1] - 3], [m[0] + 3, m[1] - 3], [m[0] + 3, m[1] + 3], [m[0] - 3, m[1] + 3]];
+      solid(sq, () => zb, () => zt);
+    }
+  }
+
   if (!pos.length) return null;
   // the ground, well past the building (last: it takes shadows but casts none)
   const lowest = Math.min(...floors.map((f) => f.level || 0)), pad = Math.max(360, (x1 - x0 + y1 - y0) * 0.6), gz = lowest - 0.05;
   const g0 = pos.length / 3;
   if (!shaped) quad([x0 - pad, y0 - pad, gz], [x1 + pad, y0 - pad, gz], [x1 + pad, y1 + pad, gz], [x0 - pad, y1 + pad, gz], MAT.ground);
   else terrain(x0 - pad, -(y1 + pad), x1 + pad, -(y0 - pad));
-  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), mat: new Float32Array(mat), box: { x0, y0, z0: Math.min(z0, lowest), x1, y1, z1 }, lowest, levels: floors.map((f) => f.level || 0), nGround: pos.length / 3 - g0, shaped };
+  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), mat: new Float32Array(mat), box: { x0, y0, z0: Math.min(z0, lowest), x1, y1, z1 }, lowest, levels: floors.map((f) => f.level || 0), nGround: pos.length / 3 - g0, shaped: shaped && !G.flat };
 
   // The shaped ground over a plan rectangle: a grid following the ground's level, smooth-shaded,
   // dropping under the lowest floor (whose floor is a slab at its level, inside its walls)
@@ -247,7 +280,10 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
     const Z = new Float32Array((nx + 1) * (ny + 1)), IN = new Uint8Array((nx + 1) * (ny + 1));
     const at = (i, j) => [X0 + i * cell, Y0 + j * cell];
     for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
-      const q = at(i, j), k = j * (nx + 1) + i, g = G.at(q);
+      const q = at(i, j), k = j * (nx + 1) + i;
+      let g = G.at(q);
+      const pa = patios.find((x) => inPoly(q, x.pts));
+      if (pa) g = Math.min(g, patioZ(pa, q) - (pa.kind === 'deck' ? 1 : 2)); // (kept under a patio's top)
       IN[k] = inside(q) ? 1 : 0;
       Z[k] = IN[k] ? Math.min(g, gz - 1) : g;
     }
@@ -256,7 +292,7 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
       const q = at(i, j), z = zAt(i, j);
       // (its normal from the slope across its neighbours; plan y runs the other way in the model)
       const dx = (zAt(i + 1, j) - zAt(i - 1, j)) / (2 * cell), dy = -(zAt(i, j + 1) - zAt(i, j - 1)) / (2 * cell), L = Math.hypot(dx, dy, 1);
-      pos.push(q[0], -q[1], z); nrm.push(-dx / L, -dy / L, 1 / L); mat.push(MAT.terrain);
+      pos.push(q[0], -q[1], z); nrm.push(-dx / L, -dy / L, 1 / L); mat.push(G.flat ? MAT.ground : MAT.terrain);
     };
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       const k = j * (nx + 1) + i;
