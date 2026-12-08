@@ -14,15 +14,15 @@ import { roofSolids, roofGeometry } from './roof.js';
 import { groundModel } from './ground.js';
 
 const DOOR_HEAD = 80, WIN_SILL = 36, WIN_HEAD = 84, EYE = 64;
-const MAT = { wall: 0, roof: 1, roofEdge: 2, ceiling: 3, ground: 4 };
+const MAT = { wall: 0, roof: 1, roofEdge: 2, ceiling: 3, ground: 4, terrain: 5 }; // (terrain: the shaped ground, gridded)
 const LOOKS = {
   white: {
     bg: [0.91, 0.93, 0.95], edge: [0.18, 0.2, 0.24], edgeA: 0.55, amb: 0.5, diff: 0.55, shadows: true,
-    colors: [[0.97, 0.96, 0.94], [0.8, 0.78, 0.75], [0.9, 0.89, 0.87], [0.98, 0.98, 0.98], [0.84, 0.87, 0.82]],
+    colors: [[0.97, 0.96, 0.94], [0.8, 0.78, 0.75], [0.9, 0.89, 0.87], [0.98, 0.98, 0.98], [0.84, 0.87, 0.82], [0.84, 0.87, 0.82]],
   },
   blueprint: {
     bg: [0.043, 0.165, 0.322], edge: [0.95, 0.97, 1], edgeA: 0.9, amb: 0.62, diff: 0.38, shadows: false,
-    colors: [[0.16, 0.31, 0.52], [0.12, 0.25, 0.44], [0.14, 0.28, 0.48], [0.16, 0.31, 0.52], [0.06, 0.19, 0.37]],
+    colors: [[0.16, 0.31, 0.52], [0.12, 0.25, 0.44], [0.14, 0.28, 0.48], [0.16, 0.31, 0.52], [0.06, 0.19, 0.37], [0.06, 0.19, 0.37]],
   },
 };
 
@@ -233,7 +233,7 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
   const g0 = pos.length / 3;
   if (!shaped) quad([x0 - pad, y0 - pad, gz], [x1 + pad, y0 - pad, gz], [x1 + pad, y1 + pad, gz], [x0 - pad, y1 + pad, gz], MAT.ground);
   else terrain(x0 - pad, -(y1 + pad), x1 + pad, -(y0 - pad));
-  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), mat: new Float32Array(mat), box: { x0, y0, z0: Math.min(z0, lowest), x1, y1, z1 }, lowest, levels: floors.map((f) => f.level || 0), nGround: pos.length / 3 - g0 };
+  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), mat: new Float32Array(mat), box: { x0, y0, z0: Math.min(z0, lowest), x1, y1, z1 }, lowest, levels: floors.map((f) => f.level || 0), nGround: pos.length / 3 - g0, shaped };
 
   // The shaped ground over a plan rectangle: a grid following the ground's level, smooth-shaded,
   // dropping under the lowest floor (whose floor is a slab at its level, inside its walls)
@@ -256,7 +256,7 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
       const q = at(i, j), z = zAt(i, j);
       // (its normal from the slope across its neighbours; plan y runs the other way in the model)
       const dx = (zAt(i + 1, j) - zAt(i - 1, j)) / (2 * cell), dy = -(zAt(i, j + 1) - zAt(i, j - 1)) / (2 * cell), L = Math.hypot(dx, dy, 1);
-      pos.push(q[0], -q[1], z); nrm.push(-dx / L, -dy / L, 1 / L); mat.push(MAT.ground);
+      pos.push(q[0], -q[1], z); nrm.push(-dx / L, -dy / L, 1 / L); mat.push(MAT.terrain);
     };
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       const k = j * (nx + 1) + i;
@@ -367,7 +367,8 @@ void main() {
 const SCENE_FS = `#version 300 es
 precision highp float;
 in vec3 vPos; in vec3 vNrm; flat in int vMat; in vec4 vLight;
-uniform vec3 uCam; uniform vec3 uSun; uniform vec3 uColors[5]; uniform float uAmb; uniform float uDiff;
+uniform vec3 uCam; uniform vec3 uSun; uniform vec3 uColors[6]; uniform float uAmb; uniform float uDiff;
+uniform float uGrid; uniform vec3 uGridC;
 uniform int uShadows; uniform highp sampler2D uShadow; uniform float uTexel;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out vec4 oNormal;
@@ -387,6 +388,15 @@ void main() {
   // (a soft fill from the other side, and a little more from the sky, so shade isn't flat)
   float fill = 0.12 * max(dot(n, normalize(vec3(-uSun.x, -uSun.y, 0.6))), 0.0) + 0.06 * n.z;
   vec3 c = uColors[vMat] * (uAmb + fill + uDiff * df);
+  // the shaped ground: a grid square in plan, draped over it so it bends with the grade (fading out
+  // in the distance, where its lines would crowd together)
+  if (vMat == 5 && uGrid > 0.0) {
+    vec2 g = vPos.xy / uGrid, w = max(fwidth(g), vec2(1e-4));
+    vec2 f = abs(fract(g - 0.5) - 0.5) / w;
+    float l = 1.0 - min(min(f.x, f.y), 1.0);
+    l *= clamp(1.0 - (max(w.x, w.y) - 0.12) / 0.2, 0.0, 1.0);
+    c = mix(c, uGridC, l * 0.6);
+  }
   oColor = vec4(c, 1.0);
   oNormal = vec4(n * 0.5 + 0.5, 1.0);
 }`;
@@ -453,6 +463,7 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
       <button class="btn" data-a="close" title="Back to the plan">◀︎ Plan</button>
       <div class="seg seg3d" data-g="layout"><button data-v="full">Full screen</button><button data-v="split">Side by side</button></div>
       <button class="btn" data-a="roof"></button>
+      <button class="btn" data-a="grid" hidden></button>
       <div class="seg seg3d" data-g="look"><button data-v="blueprint">Blueprint</button><button data-v="white">White model</button></div>
       <div class="seg seg3d" data-g="nav"><button data-v="orbit">Orbit</button><button data-v="walk">Walk</button></div>
       <button class="btn" data-a="reset">Reset view</button>
@@ -461,10 +472,10 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
     <div class="stage3d"><canvas></canvas></div>`;
   const canvas = container.querySelector('canvas'), stage = container.querySelector('.stage3d');
   const hint = container.querySelector('.hint3d');
-  const st = { layout: 'full', look: 'white', roof: true, nav: 'orbit' };
+  const st = { layout: 'full', look: 'white', roof: true, grid: true, nav: 'orbit' };
   try { Object.assign(st, JSON.parse(localStorage.getItem('sketch3d') || '{}')); } catch (_) { /* (none saved) */ }
   st.nav = 'orbit';
-  const save = () => localStorage.setItem('sketch3d', JSON.stringify({ layout: st.layout, look: st.look, roof: st.roof }));
+  const save = () => localStorage.setItem('sketch3d', JSON.stringify({ layout: st.layout, look: st.look, roof: st.roof, grid: st.grid }));
 
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false });
   let ok = !!gl;
@@ -584,6 +595,7 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
     gl.uniform3fv(u.uCam, eye);
     gl.uniform3fv(u.uColors, new Float32Array(look.colors.flat()));
     gl.uniform1f(u.uAmb, look.amb); gl.uniform1f(u.uDiff, look.diff);
+    gl.uniform1f(u.uGrid, st.grid ? 60 : 0); gl.uniform3fv(u.uGridC, look.edge); // (every 5 feet)
     gl.uniform1i(u.uShadows, look.shadows ? 1 : 0);
     gl.uniform1f(u.uTexel, 1 / shadow.size);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadow.tex); gl.uniform1i(u.uShadow, 0);
@@ -622,6 +634,7 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
     try { const site = getSite(); s = site ? buildScene(site, { roof: st.roof }) : null; } catch (err) { console.error(err); }
     const old = scene && scene.box;
     scene = s;
+    syncBar();
     // (a different drawing, or one that's grown or shrunk a lot: frame it again)
     const size = (b) => Math.hypot(b.x1 - b.x0, b.y1 - b.y0) || 1;
     const first = !old || (s && (size(s.box) / size(old) > 2 || size(s.box) / size(old) < 0.5
@@ -761,6 +774,7 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
     container.classList.toggle('split', st.layout === 'split');
     for (const g of container.querySelectorAll('.seg3d')) for (const b of g.querySelectorAll('button')) b.classList.toggle('on', st[g.dataset.g] === b.dataset.v || (g.dataset.g === 'nav' && walkArm && b.dataset.v === 'walk'));
     container.querySelector('[data-a="roof"]').textContent = st.roof ? 'Roof: on' : 'Roof: off';
+    { const gb = container.querySelector('[data-a="grid"]'); gb.textContent = st.grid ? 'Grid: on' : 'Grid: off'; gb.hidden = !(scene && scene.shaped); }
     if (scene) hint.textContent = st.nav === 'walk' || walkArm ? 'Tap the floor to stand there · drag to look · pinch to step' : 'Drag to turn · pinch to zoom · two fingers to pan';
   }
   container.querySelector('.bar3d').addEventListener('click', (e) => {
@@ -769,6 +783,7 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
     const a = b.dataset.a, g = b.parentElement.dataset.g;
     if (a === 'close') { close(); return; }
     if (a === 'roof') { st.roof = !st.roof; save(); rebuild(); }
+    if (a === 'grid') { st.grid = !st.grid; save(); }
     if (a === 'reset') { walkArm = false; resetCamera(); }
     if (g === 'layout') { st.layout = b.dataset.v; save(); onMode && onMode(st.layout); }
     if (g === 'look') { st.look = b.dataset.v; save(); }
