@@ -68,16 +68,29 @@ export function contourSets(contours) {
   const list = (contours || []).filter((c) => c && c.pts && c.pts.length >= 2);
   const byId = new Map(list.map((c) => [c.id, c]));
   // the stretch of each contour its revisions replace
-  const gone = new Map();
+  const gone = new Map(), ends = [];
   for (const r of list) {
     if (!r.rev || !r.of || !byId.has(r.of)) continue;
     const P = byId.get(r.of).pts, cum = lenOf(P), L = cum[cum.length - 1];
     const a = along(P, cum, r.pts[0]), b = along(P, cum, r.pts[r.pts.length - 1]);
-    if (a.d > ON || b.d > ON || Math.abs(a.s - b.s) < 1) continue; // (it carries the contour on: nothing replaced)
+    if (a.d > ON || b.d > ON || Math.abs(a.s - b.s) < 1) {
+      // (one end on it only: it carries the contour on, or, paired with another such of the same
+      // contour, the two take it round the building, each ending at it: see below)
+      if (a.d <= ON || b.d <= ON) ends.push({ of: r.of, s: a.d <= ON ? a.s : b.s });
+      continue;
+    }
     let s0 = Math.min(a.s, b.s), s1 = Math.max(a.s, b.s);
     const closed = Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 1;
     const iv = closed && s1 - s0 > L / 2 ? [[s1, L], [0, s0]] : [[s0, s1]]; // (round a loop: the shorter way)
     gone.set(r.of, [...(gone.get(r.of) || []), ...iv]);
+  }
+  // revisions of one contour that each leave it and end elsewhere (at the building, say): taken in
+  // pairs along it, each pair replaces the stretch between where they leave it
+  const byOf = new Map();
+  for (const e of ends) byOf.set(e.of, [...(byOf.get(e.of) || []), e.s]);
+  for (const [of, ss] of byOf) {
+    ss.sort((x, y) => x - y);
+    for (let i = 0; i + 1 < ss.length; i += 2) if (ss[i + 1] - ss[i] > 1) gone.set(of, [...(gone.get(of) || []), [ss[i], ss[i + 1]]]);
   }
   const pieces = [], abandoned = [];
   for (const c of list) {
@@ -96,30 +109,78 @@ export function contourSets(contours) {
   return { pieces, abandoned };
 }
 
+// (kept for the same spots and contours: working the surface out takes a moment)
+const cache = [];
+const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 export function groundModel(spots = [], contours = []) {
+  spots = spots || []; contours = contours || [];
+  const hit = cache.find((c) => same(c.spots, spots) && same(c.contours, contours));
+  if (hit) return hit.model;
+  const model = buildGround(spots, contours);
+  cache.unshift({ spots: spots.slice(), contours: contours.slice(), model });
+  if (cache.length > 6) cache.pop();
+  return model;
+}
+function buildGround(spots, contours) {
   const S = (spots || []).filter((s) => s && s.p && Number.isFinite(s.z));
   contours = contourSets(contours).pieces; // (the finished ground: revisions in, what they replace out)
   const C = (contours || []).filter((c) => c && c.pts && c.pts.length >= 2 && Number.isFinite(c.z)).map((c) => ({ z: c.z, segs: segsOf(c.pts) }));
   if (!C.length) return { length: S.length, contours: 0, at: (p) => (S.length ? spotsOnly(S, p) : 0) };
-  const fromContours = (p) => {
-    const near = C.map((c) => nearestOn(c.segs, p));
-    let i1 = 0;
-    for (let i = 1; i < near.length; i++) if (near[i].d < near[i1].d) i1 = i;
-    const n1 = near[i1], z1 = C[i1].z;
-    if (n1.d < 1e-6) return z1;
-    const v1 = [n1.q[0] - p[0], n1.q[1] - p[1]];
-    // the nearest contour of another level on the far side
-    let i2 = -1;
-    for (let j = 0; j < C.length; j++) {
-      if (j === i1 || Math.abs(C[j].z - z1) < 1e-6) continue;
-      const v2 = [near[j].q[0] - p[0], near[j].q[1] - p[1]];
-      if (v1[0] * v2[0] + v1[1] * v2[1] >= 0) continue;
-      if (i2 < 0 || near[j].d < near[i2].d) i2 = j;
+  // The ground as a smooth surface held at each contour's level wherever the contour runs, and as
+  // even as it can be between them (each point the average of its neighbours, worked out on a grid
+  // over the contours and well past them): it runs evenly from one contour to the next, follows
+  // them round the building, and past the last one levels off. Read between grid points.
+  let X0 = Infinity, Y0 = Infinity, X1 = -Infinity, Y1 = -Infinity;
+  for (const c of C) for (const g of c.segs) { X0 = Math.min(X0, g[0], g[2]); Y0 = Math.min(Y0, g[1], g[3]); X1 = Math.max(X1, g[0], g[2]); Y1 = Math.max(Y1, g[1], g[3]); }
+  const M = Math.max(600, 0.5 * Math.max(X1 - X0, Y1 - Y0));
+  X0 -= M; Y0 -= M; X1 += M; Y1 += M;
+  // (solved first on a grid four times coarser, then twice, each a start for the next: far quicker)
+  const solve = (cell, coarse) => {
+    const nx = Math.ceil((X1 - X0) / cell) + 1, ny = Math.ceil((Y1 - Y0) / cell) + 1;
+    const Z = new Float64Array(nx * ny), fixed = new Uint8Array(nx * ny), sum = new Float64Array(nx * ny), cnt = new Uint16Array(nx * ny);
+    // (each contour marks the grid points it passes closest to)
+    for (const c of C) for (const [ax, ay, bx, by] of c.segs) {
+      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (cell / 3)));
+      for (let t = 0; t <= n; t++) {
+        const i = Math.round((ax + ((bx - ax) * t) / n - X0) / cell), j = Math.round((ay + ((by - ay) * t) / n - Y0) / cell), k = j * nx + i;
+        sum[k] += c.z; cnt[k]++;
+      }
     }
-    if (i2 < 0) return z1;
-    const d1 = n1.d, d2 = near[i2].d;
-    return z1 + (C[i2].z - z1) * (d1 / (d1 + d2));
+    for (let k = 0; k < nx * ny; k++) if (cnt[k]) { Z[k] = sum[k] / cnt[k]; fixed[k] = 1; }
+    if (coarse) {
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; if (!fixed[k]) Z[k] = coarse.at([X0 + i * cell, Y0 + j * cell]); }
+    } else {
+      // (a start: each free point at the level of the nearest marked one, spread out ring by ring)
+      let ring = []; const got = new Uint8Array(nx * ny);
+      for (let k = 0; k < nx * ny; k++) if (fixed[k]) { got[k] = 1; ring.push(k); }
+      while (ring.length) { const nxt = []; for (const k of ring) { const i = k % nx; for (const m of [i > 0 ? k - 1 : -1, i < nx - 1 ? k + 1 : -1, k >= nx ? k - nx : -1, k < nx * (ny - 1) ? k + nx : -1]) if (m >= 0 && !got[m]) { got[m] = 1; Z[m] = Z[k]; nxt.push(m); } } ring = nxt; }
+    }
+    // (then evened out: each free point toward the average of its neighbours, over and over)
+    const W = 1.85;
+    for (let it = 0; it < 3000; it++) {
+      let moved = 0;
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const k = j * nx + i;
+        if (fixed[k]) continue;
+        let a = 0, n = 0;
+        if (i > 0) { a += Z[k - 1]; n++; } if (i < nx - 1) { a += Z[k + 1]; n++; }
+        if (j > 0) { a += Z[k - nx]; n++; } if (j < ny - 1) { a += Z[k + nx]; n++; }
+        const d = (a / n - Z[k]) * W;
+        Z[k] += d;
+        if (Math.abs(d) > moved) moved = Math.abs(d);
+      }
+      if (moved < 0.01) break;
+    }
+    const at = (p) => {
+      const fx = Math.max(0, Math.min(nx - 1.001, (p[0] - X0) / cell)), fy = Math.max(0, Math.min(ny - 1.001, (p[1] - Y0) / cell));
+      const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, k = j * nx + i;
+      return (Z[k] * (1 - u) + Z[k + 1] * u) * (1 - v) + (Z[k + nx] * (1 - u) + Z[k + nx + 1] * u) * v;
+    };
+    return { at };
   };
+  const fine = Math.max(12, Math.sqrt(((X1 - X0) * (Y1 - Y0)) / 60000));
+  const surface = solve(fine, solve(fine * 2, solve(fine * 4, null)));
+  const fromContours = surface.at;
   // each spot: how far it sits off the contours' ground
   const R = S.map((s) => ({ p: s.p, r: s.z - fromContours(s.p) }));
   const w0 = 1 / (REACH * REACH);
