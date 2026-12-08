@@ -362,7 +362,9 @@ export function wallTopAt(HR, w, p, u, bot, top) {
     const pt = parapetTopAlong(w, p, u, w.thick + 2);
     // (unless a higher roof bears on it there: where a low roof's parapet meets a taller roof's
     // edge, the wall carries on straight up to that roof)
-    if (pt != null) { const hi = HR.ceilingAt(p, w.thick + 1); return hi != null && hi > pt ? hi : pt; }
+    // (only where the wall is under that roof itself, not just short of its edge: else where the
+    // wall carries on past the taller roof, a stub of it would rise beyond the roof's bearing wall)
+    if (pt != null) { const hi = HR.ceilingAt(p, 1); return hi != null && hi > pt ? hi : pt; }
   }
   let z = roofs.length && bearsRoof(w, p, u) ? roofTopAt(w, p, 0, u) : null;
   // the ceilings on its two sides

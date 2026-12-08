@@ -25,7 +25,7 @@ export function setRoofWalls(walls) { if (walls !== roofWalls) { roofWalls = wal
 export const PARAPET_T = 8; // (where no wall is found under a parapet edge)
 // The thickness of the wall under a roof edge (its outside face on the plate line, the wall inside it):
 // the one along most of the edge, or null
-function wallUnder(A, B, nin, c) {
+function wallUnder(A, B, nin, c, side = 1) {
   const v = sub(B, A), L = Math.hypot(v[0], v[1]) || 1, t = [v[0] / L, v[1] / L];
   let best = null, bestLen = 0;
   for (const w of roofWalls) {
@@ -34,10 +34,14 @@ function wallUnder(A, B, nin, c) {
     for (let k = 1; k < C.length; k++) {
       const a = C[k - 1], b = C[k], u = sub(b, a), Lu = Math.hypot(u[0], u[1]);
       if (Lu < 1 || Math.abs(cross(t, u)) / Lu > 0.05) continue; // (parallel to the edge)
-      // its centreline half its thickness inside the plate line
-      const da = dot(nin, a) - c, db = dot(nin, b) - c;
-      if (Math.abs(da - w.thick / 2) > 1.5 || Math.abs(db - w.thick / 2) > 1.5) continue;
       const sa = dot(sub(a, A), t), sb = dot(sub(b, A), t), ov = Math.min(L, Math.max(sa, sb)) - Math.max(0, Math.min(sa, sb));
+      if (ov <= 0) continue;
+      // its centreline half its thickness inside the plate line (side -1: outside it), along the
+      // stretch beside the edge
+      const at = (sv) => { const k = (sv - sa) / (sb - sa || 1); return [a[0] + u[0] * k, a[1] + u[1] * k]; };
+      const lo = Math.max(0, Math.min(sa, sb)), hi = Math.min(L, Math.max(sa, sb));
+      const da = dot(nin, at(lo)) - c, db = dot(nin, at(hi)) - c;
+      if (Math.abs(da - (side * w.thick) / 2) > 1.5 || Math.abs(db - (side * w.thick) / 2) > 1.5) continue;
       if (ov > bestLen) { bestLen = ov; best = w.thick; }
     }
   }
@@ -61,8 +65,11 @@ export function roofGeometry(roof) {
   for (let i = 0; i < n; i++) area2 += cross(plateLine[i], plateLine[(i + 1) % n]);
   for (const l of lines) { if (area2 > 0) l.nin = [-l.nin[0], -l.nin[1]]; l.c = dot(l.nin, l.A); }
   for (const l of lines) if (l.parapet) l.pt = roof.parapetT ?? wallUnder(l.A, l.B, l.nin, l.c) ?? PARAPET_T;
-  // roof edge outline: each edge pushed out by the overhang (none at a parapet), corners where neighbours meet
-  const outLines = lines.map((l) => ({ ...l, c: l.c - (l.parapet ? 0 : oh) }));
+  // (an edge against the face of a wall beyond it — a porch roof meeting the house — stops there:
+  // it has no overhang, which would run on through the wall into the room behind)
+  for (const l of lines) if (!l.parapet && oh > 0) l.butt = wallUnder(l.A, l.B, l.nin, l.c, -1) != null;
+  // roof edge outline: each edge pushed out by the overhang (none at a parapet, or against a wall), corners where neighbours meet
+  const outLines = lines.map((l) => ({ ...l, c: l.c - (l.parapet || l.butt ? 0 : oh) }));
   const eave = outLines.map((l, i) => meet(outLines[(i - 1 + n) % n], l) || l.A);
   // planes: the underside, and the top a thickness above it (more, measured upright, the steeper it is)
   const planes = lines.filter((l) => !l.gable).map((l) => {
