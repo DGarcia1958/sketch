@@ -835,6 +835,10 @@ function drawSelection(els) {
     } else if (el.type === 'text' || el.type === 'furn' || el.type === 'area' || el.type === 'stair' || el.type === 'void') {
       const q = el.type === 'text' ? textCorners(el) : el.type === 'area' ? areaNoteBox(el, 2) : el.type === 'stair' ? stairGeom(el).outline : el.type === 'void' ? el.pts : pieceOutline(el);
       pathPolyline(H2, [...q, q[0]], true); H2.lineWidth = 6 / s; H2.stroke();
+    } else if (el.type === 'spot' || el.type === 'flmark') {
+      // a ground spot (or level marker): a ring round its crosshair, and the spot's GR note boxed
+      H2.beginPath(); H2.arc(el.p[0], el.p[1], Math.max(6, 10 / s), 0, Math.PI * 2); H2.lineWidth = 6 / s; H2.stroke();
+      if (el.type === 'spot') { H2.lineWidth = 4 / s; H2.strokeRect(el.p[0] + 5, el.p[1] - 13, 44, 10); }
     } else if (el.type === 'dim') {
       const g = dimGeom(el);
       H2.beginPath(); H2.moveTo(...g.p1); H2.lineTo(...g.p2);
