@@ -431,7 +431,7 @@ void main() {
     vec2 f = abs(fract(g - 0.5) - 0.5) / w;
     float l = 1.0 - min(min(f.x, f.y), 1.0);
     l *= clamp(1.0 - (max(w.x, w.y) - 0.12) / 0.2, 0.0, 1.0);
-    c = mix(c, uGridC, l * 0.6);
+    c = mix(c, uGridC, l * 0.28);
   }
   oColor = vec4(c, 1.0);
   oNormal = vec4(n * 0.5 + 0.5, 1.0);
@@ -631,7 +631,7 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
     gl.uniform3fv(u.uCam, eye);
     gl.uniform3fv(u.uColors, new Float32Array(look.colors.flat()));
     gl.uniform1f(u.uAmb, look.amb); gl.uniform1f(u.uDiff, look.diff);
-    gl.uniform1f(u.uGrid, st.grid ? 60 : 0); gl.uniform3fv(u.uGridC, look.edge); // (every 5 feet)
+    gl.uniform1f(u.uGrid, st.grid ? 24 : 0); gl.uniform3fv(u.uGridC, look.edge); // (every 2 feet)
     gl.uniform1i(u.uShadows, look.shadows ? 1 : 0);
     gl.uniform1f(u.uTexel, 1 / shadow.size);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadow.tex); gl.uniform1i(u.uShadow, 0);
