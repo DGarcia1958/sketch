@@ -1,6 +1,7 @@
 // Patios and other slabs on the ground (outside the walls):
 //   { id, type: 'patio', pts (its outline), level (its top at its high side, from the main floor),
-//     slope (inches per foot; 0: level), low (the edge it drains toward: pts[low] → pts[low+1]; null: level),
+//     slope (inches per foot; 0: level), lowLevel (instead of a slope: its top at its low side, from
+//     the main floor; the slope is what gets it there), low (the edge it drains toward: pts[low] → pts[low+1]; null: level),
 //     thick (its edge, inches) }
 // Its top is a plane: level at its high side, falling at slope toward the low edge (square to it).
 // Elevations take it as the ground where it lies in front of the walls, and draw its front edge.
@@ -14,7 +15,7 @@ export function patioDrain(pa) {
   // the slope runs square to one edge: away from its high edge (by the house; it may end in a point,
   // as a triangle does), or, for older patios, toward its low edge
   const hi = pa.high != null && pa.high < n, e = hi ? pa.high : pa.low;
-  if (!(pa.slope > 0) || e == null || e >= n) return null;
+  if (!(pa.slope > 0 || pa.lowLevel != null) || e == null || e >= n) return null;
   const a = P[e], b = P[(e + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
   const t = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
   // outward: to the right of the edge for a counter-clockwise outline (y down: signed area < 0), else the left
@@ -26,13 +27,17 @@ export function patioDrain(pa) {
   // the house's corner, carries the slope on up beyond it)
   const s0 = hi ? Math.min(a[0] * u[0] + a[1] * u[1], b[0] * u[0] + b[1] * u[1]) : Math.min(...P.map((q) => q[0] * u[0] + q[1] * u[1]));
   const s1 = Math.max(...P.map((q) => q[0] * u[0] + q[1] * u[1]));
-  return { u, s0, run: s1 - s0 };
+  // its slope: as set, or (lowLevel set) whatever brings its low side to that level, so two slabs
+  // meeting at a corner come down to the same low edge whatever the angle they meet at
+  const run = s1 - s0;
+  const slope = pa.lowLevel != null ? Math.max(0, ((pa.level || 0) - pa.lowLevel) * 12) / (run || 1) : pa.slope;
+  return { u, s0, run, slope };
 }
 // Its top at plan point p
 export function patioZ(pa, p) {
   const dr = patioDrain(pa);
   if (!dr) return pa.level || 0;
-  return (pa.level || 0) - (pa.slope / 12) * (p[0] * dr.u[0] + p[1] * dr.u[1] - dr.s0);
+  return (pa.level || 0) - (dr.slope / 12) * (p[0] * dr.u[0] + p[1] * dr.u[1] - dr.s0);
 }
 // Where its level marker sits: for a sloped one, against its high side (a little in from its high edge,
 // where it was put along it, or in the middle of it), its level that of the high side, with its arrow
@@ -65,7 +70,7 @@ export function onPatioMark(pa, w) {
 // Its top at its low side
 export function patioLowZ(pa) {
   const dr = patioDrain(pa);
-  return dr ? (pa.level || 0) - (pa.slope / 12) * dr.run : pa.level || 0;
+  return dr ? (pa.level || 0) - (dr.slope / 12) * dr.run : pa.level || 0;
 }
 // The top of the patio at p (the higher, where two overlap), or null outside them all.
 export function patioAt(patios, p) {

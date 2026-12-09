@@ -12,7 +12,7 @@ import {
 } from './model.js';
 import { computeRoom } from './fill.js';
 import { roofGeometry, edgeKind, roofPlanLines, setRoofWalls } from './roof.js';
-import { defaultHighEdge, patioLowZ, patioMark, onPatioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
+import { defaultHighEdge, patioDrain, patioLowZ, patioMark, onPatioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
 import { WINDOW_STYLES, DOOR_STYLES, mullionAlong } from './estyles.js';
 import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
 import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox, viewTitleBox, calloutGeom, calloutHosts, TAG_OFF, withoutNorth } from './export.js';
@@ -7653,17 +7653,28 @@ function renderOptionsBar() {
             updateSelected((e) => ({ ...e, kind: 'deck', deckThick: t }));
           } else updateSelected((e) => ({ ...e, kind: 'patio' }));
         });
-        { const dl = mainLevel(), rel = (n) => (dl ? ` (${fmtLevel(n)} from FF)` : ''); label(`${deck ? 'Deck' : 'Patio'} ${fmtLevel((pa.level || 0) + dl)}${rel(pa.level || 0)} at its high side${pa.slope > 0 ? `, ${fmtLevel(patioLowZ(pa) + dl)} at its low side` : ' (level)'}`); }
+        { const dl = mainLevel(), rel = (n) => (dl ? ` (${fmtLevel(n)} from FF)` : ''); label(`${deck ? 'Deck' : 'Patio'} ${fmtLevel((pa.level || 0) + dl)}${rel(pa.level || 0)} at its high side${patioDrain(pa) ? `, ${fmtLevel(patioLowZ(pa) + dl)} at its low side` : ' (level)'}`); }
         if (deck) button(`Assembly ${formatInches(pa.deckThick ?? 12)}…`, () => { const t = askDeckThick(pa.deckThick ?? 12); if (t != null) updateSelected((e) => ({ ...e, deckThick: t })); });
         button('Level…', () => { const n = askPatioLevel(pa.level); if (n != null) { prefs.patioLevel = n; savePrefs(); updateSelected((e) => ({ ...e, level: n })); } });
-        const sl = [0, 0.125, 0.25, 0.5, 1];
-        seg([...sl.map((v) => [String(v), v ? `${{ 0.125: '⅛', 0.25: '¼', 0.5: '½', 1: '1' }[v]}"/ft` : 'Level']), ['c', sl.includes(pa.slope || 0) ? 'Custom…' : `${pa.slope}"/ft`]], () => (sl.includes(pa.slope || 0) ? String(pa.slope || 0) : 'c'), (v) => {
+        const sl = [0, 0.125, 0.25, 0.5, 1], byLow = pa.lowLevel != null;
+        const cur = byLow ? 'low' : sl.includes(pa.slope || 0) ? String(pa.slope || 0) : 'c';
+        const withHigh = (e) => (e.low == null && e.high == null ? { high: defaultHighEdge(e.pts, doc.elements.filter((w) => w.type === 'wall')) } : {});
+        seg([...sl.map((v) => [String(v), v ? `${{ 0.125: '⅛', 0.25: '¼', 0.5: '½', 1: '1' }[v]}"/ft` : 'Level']), ['c', cur !== 'c' ? 'Custom…' : `${pa.slope}"/ft`], ['low', 'To low level…']], () => cur, (v) => {
+          if (v === 'low') {
+            // the slope set by the level at its low side; offered: the low side of a patio it touches
+            const dl = mainLevel(), near = doc.elements.find((e) => e.type === 'patio' && e.id !== pa.id && e.pts && patioDrain(e) && e.pts.some((q) => pa.pts.some((r) => Math.hypot(q[0] - r[0], q[1] - r[1]) < 2)));
+            const n = askLevel(`Top of the ${deck ? 'deck' : 'patio'} at its low side: how far above or below the main floor, FF ${fmtElev(dl)}? (its slope is then whatever gets it there${near ? '; filled in: the low side of the slab it meets' : ''})`, pa.lowLevel ?? (near ? patioLowZ(near) : patioLowZ(pa)));
+            if (n == null) return;
+            if (n > (pa.level || 0)) { toast('The low side has to be below the high side'); return; }
+            updateSelected((e) => ({ ...e, lowLevel: n, slope: e.slope > 0 ? e.slope : 0.125, ...withHigh(e) }));
+            return;
+          }
           let n = +v;
           if (v === 'c') { const a = prompt('Slope, inches per foot (e.g. 0.25, 1/8)', String(pa.slope || 0.25)); if (a == null) return; n = a.includes('/') ? +a.split('/')[0] / +a.split('/')[1] : parseFloat(a); if (!(n >= 0)) return; }
           if (n > 0) { prefs.patioSlope = n; savePrefs(); }
-          updateSelected((e) => ({ ...e, slope: n, ...(n > 0 && e.low == null && e.high == null ? { high: defaultHighEdge(e.pts, doc.elements.filter((w) => w.type === 'wall')) } : {}) }));
+          updateSelected((e) => { const o = { ...e, slope: n, ...(n > 0 ? withHigh(e) : {}) }; delete o.lowLevel; return o; });
         });
-        if (pa.slope > 0) button('High edge…', () => { patioEdgePick = pa.id; renderOptions(); toast('Tap the patio\'s high edge (along the house)'); });
+        if (patioDrain(pa)) button('High edge…', () => { patioEdgePick = pa.id; renderOptions(); toast('Tap the patio\'s high edge (along the house)'); });
         button('Delete', deleteSelection, 'danger');
         break;
       }
