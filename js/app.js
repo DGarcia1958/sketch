@@ -8320,6 +8320,7 @@ view3d = create3DView($('#view3d'), {
   setSun: (s) => { if (!doc) return; doc.sun = s; scheduleSave(); },
   onMode: (m) => { document.body.classList.toggle('v3-full', m === 'full'); document.body.classList.toggle('v3-split', m === 'split'); },
   toast: (t) => toast(t),
+  getTitle: () => (doc && doc.name) || '',
 });
 $('#btn-3d').addEventListener('click', () => { if (view3d.isOpen() && view3d.layout() === 'split') view3d.close(); else view3d.open(); });
 

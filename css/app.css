@@ -302,3 +302,4 @@ body.v3-full #toast { position: fixed; }
 .popover .set-tabs button.on { background: var(--accent); color: #142033; }
 
 .btn[hidden] { display: none; }
+#view3d .rec3d.on { background: #c0392b; border-color: #c0392b; color: #fff; font-variant-numeric: tabular-nums; }

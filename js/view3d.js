@@ -512,7 +512,7 @@ function compile(gl, vs, fs) {
   return { p, u };
 }
 
-export function create3DView(container, { getSite, getKey, getSun, setSun, onClose, onMode, toast }) {
+export function create3DView(container, { getSite, getKey, getSun, setSun, onClose, onMode, toast, getTitle }) {
   container.innerHTML = `
     <div class="bar3d">
       <button class="btn" data-a="close" title="Back to the plan">◀︎ Plan</button>
@@ -522,6 +522,7 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
       <div class="seg seg3d" data-g="nav"><button data-v="orbit">Orbit</button><button data-v="walk">Walk</button></div>
       <button class="btn" data-a="reset">Reset view</button>
       <button class="btn" data-a="sun">Sun…</button>
+      <button class="btn rec3d" data-a="rec">● Record</button>
       <span class="hint3d"></span>
     </div>
     <div class="stage3d"><canvas></canvas>
@@ -533,7 +534,7 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
       </div>
     </div>`;
   const canvas = container.querySelector('canvas'), stage = container.querySelector('.stage3d');
-  const hint = container.querySelector('.hint3d');
+  const hint = container.querySelector('.hint3d'), recBtn = container.querySelector('[data-a="rec"]');
   const st = { layout: 'full', look: 'white', roof: true, grid: true, nav: 'orbit' };
   try { Object.assign(st, JSON.parse(localStorage.getItem('sketch3d') || '{}')); } catch (_) { /* (none saved) */ }
   st.nav = 'orbit'; st.look = 'white'; // (the white study model only, now)
@@ -608,6 +609,75 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
     return { eye: [t[0] + cam.dist * cp * Math.cos(cam.yaw), t[1] + cam.dist * cp * Math.sin(cam.yaw), t[2] + cam.dist * Math.sin(cam.pitch)], at: t };
   }
 
+  // ----- recording a movie: a slow orbit, from the view as set, into a video of the canvas -----
+  // (only the canvas is recorded: the model, never the buttons or panels over it)
+  const TURN_SECS = 40; // one full turn
+  let rec = null; // { mr, chunks, type, t0, yaw0, loop }
+  function recType() {
+    if (typeof MediaRecorder === 'undefined') return null;
+    for (const t of ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm']) if (MediaRecorder.isTypeSupported(t)) return t;
+    return '';
+  }
+  function startRec() {
+    const type = recType();
+    if (type == null || !canvas.captureStream) { toast && toast('This browser can\'t record video'); return; }
+    if (st.nav === 'walk' || walkArm) { walkArm = false; st.nav = 'orbit'; } // (the orbit turns round the model)
+    let mr;
+    try { mr = new MediaRecorder(canvas.captureStream(30), { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 8e6 }); }
+    catch (err) { console.error(err); toast && toast('Couldn\'t start recording'); return; }
+    const r = rec = { mr, chunks: [], type: mr.mimeType || type || 'video/mp4', t0: performance.now(), last: performance.now() };
+    mr.ondataavailable = (ev) => { if (ev.data && ev.data.size) r.chunks.push(ev.data); }; // (the last piece comes after Stop)
+    mr.start(1000);
+    const spin = (now) => {
+      if (!rec) return;
+      // (turning by the time passed, so it's the same speed however fast frames come; a drag still tilts)
+      cam.yaw += ((now - rec.last) / 1000) * (2 * Math.PI / TURN_SECS);
+      rec.last = now;
+      const secs = Math.floor((now - rec.t0) / 1000);
+      recBtn.textContent = `■ Stop ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+      dirty = true; draw();
+      rec.loop = requestAnimationFrame(spin);
+    };
+    rec.loop = requestAnimationFrame(spin);
+    syncBar();
+  }
+  function stopRec(keep = true) {
+    if (!rec) return;
+    const r = rec; rec = null;
+    cancelAnimationFrame(r.loop);
+    r.mr.onstop = () => {
+      syncBar(); redraw();
+      if (!keep || !r.chunks.length) return;
+      const type = r.type.split(';')[0], ext = /mp4/.test(type) ? 'mp4' : 'webm';
+      const n = new Date(), p2 = (x) => String(x).padStart(2, '0'), stamp = `${n.getFullYear()}-${p2(n.getMonth() + 1)}-${p2(n.getDate())} ${p2(n.getHours())}.${p2(n.getMinutes())}`; // (local time)
+      const name = `${(getTitle && getTitle()) || 'Sketch'} orbit ${stamp}.${ext}`.replace(/[\\/:*?"<>|]/g, '-');
+      offerMovie(new File(r.chunks, name, { type }));
+    };
+    r.mr.stop();
+    syncBar();
+  }
+  // The share sheet (Save Video, AirDrop, Messages…); a download where there's none. (If the browser
+  // wants a fresh tap for it, the button offers it again.)
+  let movie = null;
+  async function shareMovie() {
+    if (!movie) return;
+    const f = movie;
+    if (navigator.canShare && navigator.canShare({ files: [f] })) {
+      try { await navigator.share({ files: [f], title: f.name }); movie = null; syncBar(); return; }
+      catch (err) {
+        if (err && err.name === 'AbortError') { movie = null; syncBar(); return; } // (they closed the sheet)
+        if (err && err.name === 'NotAllowedError') { syncBar(); toast && toast('Tap Share video to send it'); return; }
+        console.error(err);
+      }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(f); a.download = f.name;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    movie = null; syncBar();
+  }
+  function offerMovie(f) { movie = f; syncBar(); shareMovie(); }
+
   // ----- drawing -----
   let dirty = true, raf = 0, open = false, lastKey = null, rebuildTimer = 0;
   // ----- the sun: from the drawing's place, a date and a time of day -----
@@ -653,7 +723,8 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
     if (!dirty) return;
     dirty = false;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.round(stage.clientWidth * dpr)), h = Math.max(1, Math.round(stage.clientHeight * dpr));
+    let w = Math.max(1, Math.round(stage.clientWidth * dpr)), h = Math.max(1, Math.round(stage.clientHeight * dpr));
+    if (rec) { w = Math.max(2, w & ~1); h = Math.max(2, h & ~1); } // (video wants even sizes)
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     const look = LOOKS[st.look] || LOOKS.white;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -875,6 +946,8 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
     container.classList.toggle('split', st.layout === 'split');
     for (const g of container.querySelectorAll('.seg3d')) for (const b of g.querySelectorAll('button')) b.classList.toggle('on', st[g.dataset.g] === b.dataset.v || (g.dataset.g === 'nav' && walkArm && b.dataset.v === 'walk'));
     container.querySelector('[data-a="sun"]').classList.toggle('on', !sunPanel.hidden);
+    recBtn.classList.toggle('on', !!rec);
+    if (!rec) recBtn.textContent = movie ? '⇪ Share video…' : '● Record';
     container.querySelector('[data-a="roof"]').textContent = st.roof ? 'Roof: on' : 'Roof: off';
     { const gb = container.querySelector('[data-a="grid"]'); gb.textContent = st.grid ? 'Grid: on' : 'Grid: off'; gb.hidden = !(scene && scene.shaped); }
     if (scene) hint.textContent = st.nav === 'walk' || walkArm ? 'Tap the floor to stand there · drag to look · pinch to step' : 'Drag to turn · pinch to zoom · two fingers to pan';
@@ -887,6 +960,7 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
     if (a === 'roof') { st.roof = !st.roof; save(); rebuild(); }
     if (a === 'grid') { st.grid = !st.grid; save(); }
     if (a === 'reset') { walkArm = false; resetCamera(); }
+    if (a === 'rec') { if (rec) stopRec(); else if (movie) shareMovie(); else startRec(); return; }
     if (a === 'sun') { sunPanel.hidden = !sunPanel.hidden; if (!sunPanel.hidden) updateSun(true); }
     if (g === 'layout') { st.layout = b.dataset.v; save(); onMode && onMode(st.layout); }
     if (g === 'nav') {
@@ -904,6 +978,7 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
     lastKey = null; checkPlan(); redraw();
   }
   function close() {
+    stopRec(true); // (what was recorded is kept)
     open = false; container.hidden = true; walkArm = false;
     onMode && onMode(null); onClose && onClose();
   }
