@@ -755,6 +755,14 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
       if ((i - cur.i0) % 12 === 0 || Math.abs(gline[i] - cur.pts[cur.pts.length - 1][1]) > 0.25) cur.pts.push([xs(i), gline[i]]);
     }
     if (cur) parts.push(cur);
+    // slivers under 6" (a stray sample at a wall's end, a steep bit of grade): dropped at the ends,
+    // joined to the part before them elsewhere, so no stub of line floats on its own
+    for (let k = 0; k < parts.length; ) {
+      const P = parts[k];
+      if ((P.i1 - P.i0 + 1) * STEP >= 6) { k++; continue; }
+      if (k === 0 || k === parts.length - 1) parts.splice(k, 1);
+      else { const Q = parts[k - 1]; Q.pts.push([xs(Q.i1) + STEP / 2, gline[Q.i1]], ...P.pts); Q.i1 = P.i1; parts.splice(k, 1); }
+    }
     for (const [k, P] of parts.entries()) {
       const pts = [[xs(P.i0) - STEP / 2, gline[P.i0]], ...P.pts.filter((q) => q[0] > xs(P.i0) - STEP / 2 + 0.1), [xs(P.i1) + STEP / 2, gline[P.i1]]];
       // at each end: run on past it where the part beyond is farther back (or the elevation ends)
