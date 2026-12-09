@@ -88,9 +88,16 @@ export function arcPosition(pts, cum, p) {
 }
 
 // ---------- openings ----------
-export function openingsByWall(elements) {
+// A high window (clerestory, transom): its sill at or above this, well over the plan's cut. In plan
+// the wall runs on solid through it and the window is drawn dashed; it may share its stretch of wall
+// with a door or window below it.
+export const HIGH_SILL = 80;
+export const isHighOpening = (e) => e.type === 'opening' && e.kind === 'window' && (e.sill ?? 36) >= HIGH_SILL;
+// The openings on each wall. In plan (the default) high windows don't cut the wall; all = true for
+// every opening (the 3D model).
+export function openingsByWall(elements, all = false) {
   const m = new Map();
-  for (const e of elements) if (e.type === 'opening') {
+  for (const e of elements) if (e.type === 'opening' && (all || !isHighOpening(e))) {
     if (!m.has(e.wallId)) m.set(e.wallId, []);
     m.get(e.wallId).push(e);
   }

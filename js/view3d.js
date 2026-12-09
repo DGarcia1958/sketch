@@ -123,7 +123,7 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
 
   for (const f of floors) {
     const els = f.elements;
-    const prep = prepareWalls(els);
+    const prep = prepareWalls(els, true);
     for (const p of prep) {
       const w = p.w;
       strip(p.closed ? p.pts : p.ext, p.closed, p.h, (q) => footAt(w, q), (q) => topAt(w, q), true);
@@ -138,7 +138,7 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
       solid(nd.inner, (q) => footAt(w, q), () => top);
     }
     // partial-height walls (joined among themselves): their own height
-    const pprep = preparePartialWalls(els), ptop = (w, q) => baseAt(w, q) + (w.h || 42);
+    const pprep = preparePartialWalls(els, true), ptop = (w, q) => baseAt(w, q) + (w.h || 42);
     for (const p of pprep) {
       const w = p.w;
       strip(p.closed ? p.pts : p.ext, p.closed, p.h, (q) => footAt(w, q), (q) => ptop(w, q), true);
@@ -151,20 +151,41 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
       const top = Math.max(...near.map((p) => ptop(p.w, nd.E)));
       solid(nd.inner, (q) => footAt(w, q), () => top);
     }
-    // the wall over and under each opening
+    // the wall over and under the openings: each wall's openings split it into stretches, and in
+    // each stretch the wall is filled in between the holes of the openings over it (a high window
+    // over a door: wall under the door's head, the window, wall again above it)
     const byId = new Map(els.map((e) => [e.id, e]));
-    for (const op of els) {
-      if (op.type !== 'opening') continue;
-      const w = byId.get(op.wallId);
+    for (const [wid, ops] of openingsByWall(els, true)) {
+      const w = byId.get(wid);
       if (!w || w.type !== 'wall') continue;
-      const g = openingGeom(op, w), c = [g.a, g.b], h = w.thick / 2;
-      if (segLen(g.a, g.b) < 0.1) continue;
-      const window = op.kind === 'window', door = op.kind === 'door' || op.kind === 'cased';
-      const head = window ? op.head ?? WIN_HEAD : door ? op.head ?? DOOR_HEAD : op.head;
-      const top = (q) => (w.partial ? baseAt(w, q) + (w.h || 42) : topAt(w, q));
-      if (window) strip(c, false, h, (q) => footAt(w, q), (q) => Math.min(top(q), baseAt(w, q) + (op.sill ?? WIN_SILL)), false);
-      else if (shaped) strip(c, false, h, (q) => footAt(w, q), (q) => baseAt(w, q), false); // (the foundation under a door, where the ground's below the floor)
-      if (head != null && head > 0) strip(c, false, h, (q) => Math.min(top(q), baseAt(w, q) + head), top, false);
+      const h = w.thick / 2, top = (q) => (w.partial ? baseAt(w, q) + (w.h || 42) : topAt(w, q));
+      // each opening's hole, in inches above the floor (a door's down to the foot of the wall, unless
+      // the ground's shaped: then the foundation runs on under it)
+      const holes = ops.map((op) => {
+        const window = op.kind === 'window', door = op.kind === 'door' || op.kind === 'cased';
+        const head = window ? op.head ?? WIN_HEAD : door ? op.head ?? DOOR_HEAD : op.head;
+        const lo = window ? op.sill ?? WIN_SILL : shaped ? 0 : -Infinity;
+        return { s0: Math.min(op.s0, op.s1), s1: Math.max(op.s0, op.s1), lo, hi: head != null && head > 0 ? head : Infinity };
+      });
+      const cuts = [...new Set(holes.flatMap((o) => [o.s0, o.s1]))].sort((a, b) => a - b);
+      for (let i = 1; i < cuts.length; i++) {
+        const sa = cuts[i - 1], sb = cuts[i];
+        if (sb - sa < 0.1) continue;
+        const over = holes.filter((o) => o.s0 <= sa + 1e-6 && o.s1 >= sb - 1e-6).sort((a, b) => a.lo - b.lo);
+        if (!over.length) continue;
+        const g = openingGeom({ s0: sa, s1: sb }, w), c = [g.a, g.b];
+        // the solid bands: below the lowest hole, between holes, above the highest
+        const bands = [];
+        let z = -Infinity;
+        for (const o of over) { if (o.lo > z) bands.push([z, o.lo]); z = Math.max(z, o.hi); }
+        if (z < Infinity) bands.push([z, Infinity]);
+        for (const [lo, hi] of bands) {
+          const zb = (q) => Math.max(footAt(w, q), lo === -Infinity ? -Infinity : baseAt(w, q) + lo);
+          const zt = (q) => Math.max(zb(q), Math.min(top(q), hi === Infinity ? Infinity : baseAt(w, q) + hi));
+          if (c.every((q) => zt(q) - zb(q) < 0.01)) continue;
+          strip(c, false, h, zb, zt, false);
+        }
+      }
     }
   }
 

@@ -7,7 +7,7 @@ import {
   setPlanDatum,
 } from './render.js';
 import {
-  wallCenter, wallPieces, openingsByWall, dimGeom, dimPoints, cumLengths, arcPosition, openingGeom, subPolyline, textCorners, cleanOrphans, hitDistance, pointInPolygon, pointInFill,
+  wallCenter, wallPieces, openingsByWall, isHighOpening, dimGeom, dimPoints, cumLengths, arcPosition, openingGeom, subPolyline, textCorners, cleanOrphans, hitDistance, pointInPolygon, pointInFill,
   elementBounds, unionBounds, transformElement, translateFn, rotateFn, uprightText, textUpsideDown, elevHook, scaleHook, planRefMatrix, stairGeom, stairSummary,
 } from './model.js';
 import { computeRoom } from './fill.js';
@@ -1298,6 +1298,8 @@ function hitCandidates(p, tolPx = 10) {
       // a tap only in a door's swing (not on the door itself) gives way to walls and lines there
       const w = byId.get(el.wallId), g = w && openingGeom(el, w);
       if (g && closestOnPolyline(p, [g.a, g.b]).d - g.thick / 2 > tol) pr = 2.5;
+      // (a high window over a door or window: that one first, the high window on the next tap)
+      else if (isHighOpening(el)) pr += 0.1;
     }
     all.push({ el, score: pr * 1000 + d });
   }

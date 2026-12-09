@@ -3,7 +3,7 @@ import {
   add, sub, mul, dist, norm, offsetPolyline, closestOnPolyline, isClosed,
 } from './geom.js';
 import {
-  wallCenter, wallPieces, openingsByWall, openingGeom, cumLengths, pointAt, dimGeom, hitDistance, areaSF, pointInFill, elementBounds, elevHook, scaleBarGeom, stairGeom, stairOver,
+  wallCenter, wallPieces, openingsByWall, isHighOpening, openingGeom, cumLengths, pointAt, dimGeom, hitDistance, areaSF, pointInFill, elementBounds, elevHook, scaleBarGeom, stairGeom, stairOver,
 } from './model.js';
 import { strokeText, measureText } from './font.js';
 import { drawPiece } from './furniture.js';
@@ -233,7 +233,7 @@ export function drawRulers(ctx, view, W, H, spacing) {
 // is cut along the other wall instead of left square: a small "patch" polygon
 // carries the body from the square end to the other wall's centreline (T) or
 // far face (corner), at whatever angle they meet.
-const prepCache = new WeakMap(), partialCache = new WeakMap();
+const prepCache = new WeakMap(), partialCache = new WeakMap(), prepCache3 = new WeakMap(), partialCache3 = new WeakMap();
 
 function endDir(pts, atStart, len) {
   // Outward direction at an end, averaged over a short length for stability.
@@ -342,14 +342,15 @@ function buryEnds(out) {
 }
 // Full-height walls, joined to each other. Partial-height walls (railings, low walls) are joined
 // among themselves only (preparePartialWalls): they stay below the plan's cut, apart from full walls.
-export function prepareWalls(elements) { return prepareWallSet(elements, false); }
-export function preparePartialWalls(elements) { return prepareWallSet(elements, true); }
-function prepareWallSet(elements, partial) {
-  const cache = partial ? partialCache : prepCache;
+// (all = true: cut by every opening, high windows too, for the 3D model; else as in plan)
+export function prepareWalls(elements, all = false) { return prepareWallSet(elements, false, all); }
+export function preparePartialWalls(elements, all = false) { return prepareWallSet(elements, true, all); }
+function prepareWallSet(elements, partial, all) {
+  const cache = partial ? (all ? partialCache3 : partialCache) : all ? prepCache3 : prepCache;
   let out = cache.get(elements);
   if (out) return out;
   const walls = elements.filter((e) => e.type === 'wall' && !e.partial === !partial && e.pts && e.pts.length >= 2);
-  const ops = openingsByWall(elements);
+  const ops = openingsByWall(elements, all);
   out = [];
   for (const w of walls) {
     const center = wallCenter(w);
@@ -1077,7 +1078,17 @@ function drawOpenings(ctx, elements, byId, s, inkFor, wallLw = 2.4 / s) {
     const g = openingGeom(op, w);
     const h = g.thick / 2;
     ctx.strokeStyle = inkFor(op.id);
-    if (op.kind === 'window') {
+    if (isHighOpening(op)) {
+      // a high window, above the plan's cut: the wall runs on solid, and the window's drawn dashed in
+      // it (its glass, and its jambs across the wall)
+      ctx.save();
+      ctx.lineWidth = 1.2 / s; ctx.setLineDash([5 / s, 3 / s]);
+      ctx.beginPath();
+      ctx.moveTo(...g.a); ctx.lineTo(...g.b);
+      for (const e of [g.a, g.b]) { ctx.moveTo(...add(e, mul(g.n, h))); ctx.lineTo(...add(e, mul(g.n, -h))); }
+      ctx.stroke();
+      ctx.restore();
+    } else if (op.kind === 'window') {
       // Wall faces across the opening: light and thin. Glass: one line, a little lighter than the walls.
       ctx.save();
       ctx.globalAlpha = 0.5;
