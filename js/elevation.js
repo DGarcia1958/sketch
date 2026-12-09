@@ -856,7 +856,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     if (doorish && look.doorSill) {
       // a door's sill: a band across its foot, running a little past the trim each side
       const ext = look.casing + 1;
-      ol([[xa - ext, fb], [xa - ext, fb + DOOR_SILL], [xb + ext, fb + DOOR_SILL], [xb + ext, fb]], 'fine', `DS:${op.id}`, { cls: 'frame' });
+      ol([[xa - ext, fb], [xa - ext, fb + DOOR_SILL], [xb + ext, fb + DOOR_SILL], [xb + ext, fb], [xa - ext, fb]], 'fine', `DS:${op.id}`, { cls: 'frame' });
     }
     const kx = (xB - xA) / (g.width || 1); // x per inch along the opening (negative: it runs leftward here)
     const X = (t) => xA + t * kx;
