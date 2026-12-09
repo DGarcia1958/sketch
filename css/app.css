@@ -86,6 +86,14 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   background: rgba(11,42,82,0.7); padding: 3px 8px; border-radius: 6px;
 }
 
+#cutfill-readout {
+  position: absolute; right: 30px; bottom: 60px; pointer-events: none;
+  font-size: 13px; color: #e6edf7;
+  background: rgba(11,42,82,0.85); padding: 5px 10px; border-radius: 8px;
+}
+#cutfill-readout[hidden] { display: none; }
+#cutfill-readout .cut { color: #fca5a5; } #cutfill-readout .fill { color: #93c5fd; }
+
 .popover {
   position: fixed; top: 60px; right: 12px; width: 340px; z-index: 20;
   background: #0c2d58; border: 1px solid rgba(255,255,255,0.2); border-radius: 14px;

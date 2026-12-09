@@ -14,7 +14,8 @@ import { computeRoom } from './fill.js';
 import { roofGeometry, edgeKind, roofPlanLines, setRoofWalls } from './roof.js';
 import { defaultHighEdge, patioDrain, patioLowZ, patioMark, onPatioMark, deckProblem, DECK_CLEARANCE } from './patio.js';
 import { WINDOW_STYLES, DOOR_STYLES, mullionAlong } from './estyles.js';
-import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf } from './elevation.js';
+import { elevationPlacements, COMPASS8, compass, projectElevation, DEFAULT_LOOK, mullionFromStroke, windowPaneLines, windowFrameOf, floorFootprint } from './elevation.js';
+import { cutFill, cutFillImage } from './cutfill.js';
 import { PAPERS, SCALES, WHITE, pageLayout, renderPage, makePdf, makePdfPages, pdfPage, drawPageDecor, lineFactor, VIEW_SCALES, VIEW_TITLE_H, viewBox, viewTitleBox, calloutGeom, calloutHosts, TAG_OFF, withoutNorth } from './export.js';
 import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
@@ -353,6 +354,7 @@ function render() {
       ctx.restore();
     }
   };
+  drawCutFill(exporting);
   if (otherFloors) drawOtherFloors(false);
   const refTop = !!prefs.refOnTop || !!refCopy; // (picking lines to copy: the orange comes to the top)
   if (!exporting && !refTop) drawRefElevations(els);
@@ -802,6 +804,31 @@ function render() {
   $('#scale-readout').textContent = ftPx >= 1 ? `1' = ${ftPx.toFixed(ftPx < 10 ? 1 : 0)} px` : `10' = ${(ftPx * 10).toFixed(1)} px`;
 }
 
+// Cut and fill (Levels › Show cut/fill): the revised ground less the existing, tinted under the
+// drawing (red cut, blue fill), with the totals; it follows the contours as they're revised.
+let cutFillImg = null;
+function drawCutFill(exporting) {
+  const ro = $('#cutfill-readout');
+  const cf = prefs.showCutFill && !exporting ? cutFillNow() : null;
+  if (!cf) { ro.hidden = true; return; }
+  if (!cutFillImg || cutFillImg.cf !== cf) cutFillImg = { cf, img: cutFillImage(cf) };
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(cutFillImg.img, cf.X0, cf.Y0, cf.nx * cf.cell, cf.ny * cf.cell);
+  ctx.restore();
+  const f1 = (n) => (n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString()), net = cf.cut - cf.fill;
+  ro.innerHTML = `<span class="cut">Cut ${f1(cf.cut)} CY</span> · <span class="fill">Fill ${f1(cf.fill)} CY</span> · Net ${Math.abs(net) < 0.05 ? 'balanced' : `${f1(Math.abs(net))} CY ${net > 0 ? 'to haul off' : 'to bring in'}`}`;
+  ro.hidden = false;
+}
+function cutFillNow() {
+  if (!doc) return null;
+  ensureFloors(doc);
+  const site = siteOf(doc), lowLv = Math.min(...site.floors.map((f) => f.level || 0));
+  let fps = null; // (the building's footprint: worked out only when the cut and fill are)
+  const inside = (p) => (fps || (fps = site.floors.filter((f) => (f.level || 0) <= lowLv + 1).map((f) => floorFootprint(f.elements)).filter(Boolean))).some((fp) => fp.contains(p));
+  const key = site.floors.map((f) => f.elements.filter((e) => e.type === 'wall').length).join(); // (refreshed as walls come and go)
+  try { return cutFill(site.spots, site.contours, inside, key); } catch (err) { console.error(err); return null; }
+}
 function drawSelection(els) {
   if (!selection.size) return;
   const s = doc.view.scale;
@@ -5351,6 +5378,7 @@ function openLevelsPanel() {
   const contours = doc.elements.filter((e) => e.type === 'contour');
   row(btn('+ Existing contours', () => { levelsPanel.hidden = true; setTool('line'); contourMode = 'existing'; contourBox = null; renderOptions(); requestRender(); toast('Draw the contours as the site is now, as if the building weren\'t there: each line, then its elevation. Done when finished.', 6000); }),
     ...(contours.length ? [btn('Revise contours', () => { levelsPanel.hidden = true; setTool('line'); contourMode = 'revise'; contourBox = null; renderOptions(); requestRender(); toast('Existing contours are dotted. Draw each revised contour from the one it changes, around the building, and back onto it: the part it replaces goes faint.', 7000); })] : []),
+    ...(contours.length ? [btn(prefs.showCutFill ? 'Hide cut/fill' : 'Show cut/fill', () => { prefs.showCutFill = !prefs.showCutFill; savePrefs(); openLevelsPanel(); requestRender(); })] : []),
     ...(contours.length ? [btn(prefs.showContours === false ? 'Show contours' : 'Hide contours', () => { prefs.showContours = prefs.showContours === false; if (!prefs.showContours) selection.forEach((id) => { const e = doc.elements.find((x) => x.id === id); if (e && e.type === 'contour') selection.delete(id); }); savePrefs(); openLevelsPanel(); renderOptions(); requestRender(); })] : []));
   hint(contours.length ? `${contours.length} contour${contours.length > 1 ? 's' : ''}: the ground runs straight from one to the next (spots adjust it nearby), in elevations and 3D. Select one to change its elevation; reshape it with Stretch.` : 'Contour lines set the ground\'s shape around the building, as on a site plan: each has its elevation (the main floor is the datum).');
   row(btn(prefs.showSpots === false ? 'Show ground spots' : 'Hide ground spots', () => { prefs.showSpots = prefs.showSpots === false; if (!prefs.showSpots) selection.forEach((id) => { const e = doc.elements.find((x) => x.id === id); if (e && e.type === 'spot') selection.delete(id); }); savePrefs(); openLevelsPanel(); renderOptions(); requestRender(); }),
