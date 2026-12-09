@@ -6650,13 +6650,23 @@ function elevSet() {
   const sel = selectedElements().find((x) => x.type === 'elev');
   return sel ? doc.elements.filter((x) => x.type === 'elev' && (x.planId || null) === (sel.planId || null)) : [];
 }
+// (whether an elevation's plan has roofs drawn: then its elevations show those, and the made-up
+// roof here — its form, pitch, overhang and fascia — would do nothing, so it isn't offered)
+function planHasRoofs(e) {
+  const plan = e && planOf(e);
+  if (!plan) return false;
+  const has = (els) => (els || []).some((x) => x.type === 'roof' && x.pts && x.pts.length >= 3);
+  return has(plan.elements) || Object.values(plan.floorEls || {}).some(has);
+}
+const lookSel = () => selectedElements().find((x) => x.type === 'elev');
 TOOL_POPS.elevlook = {
-  title: 'Roof, trim & walls',
+  get title() { return planHasRoofs(lookSel()) ? 'Trim & walls' : 'Roof, trim & walls'; },
   build(section) {
     const set = elevSet();
     if (!set.length) return;
-    const sel = selectedElements().find((x) => x.type === 'elev');
+    const sel = lookSel();
     const look = { ...DEFAULT_LOOK, ...(sel.look || {}) };
+    const roofed = planHasRoofs(sel);
     const apply = (patch) => {
       const ids = new Set(set.map((x) => x.id));
       const next = { ...look, ...patch };
@@ -6666,24 +6676,24 @@ TOOL_POPS.elevlook = {
     // the set's four sides by name, for the roof's direction
     const sides = set.map((x) => ({ name: (elevView(x).title || '').split(' ')[0], d: x.d })).filter((x) => x.name);
     const near = (a, b) => a && b && Math.abs(a[0] * b[0] + a[1] * b[1]) > 0.99;
-    section('Roof').seg([['flat', 'Flat'], ['shed', 'Shed'], ['gable', 'Gable']], () => look.roof, (v) => apply({ roof: v, ridge: look.ridge || (v === 'flat' ? null : longWay(sel)) }));
-    if (look.roof === 'gable') {
+    if (!roofed) section('Roof').seg([['flat', 'Flat'], ['shed', 'Shed'], ['gable', 'Gable']], () => look.roof, (v) => apply({ roof: v, ridge: look.ridge || (v === 'flat' ? null : longWay(sel)) }));
+    if (!roofed && look.roof === 'gable') {
       const pairs = [];
       for (const sd of sides) if (!pairs.some((q) => near(q.d, sd.d))) pairs.push({ ...sd, other: (sides.find((o) => o !== sd && near(o.d, sd.d)) || {}).name });
       section('Ridge runs').seg(pairs.map((q, i) => [String(i), `${q.name}${q.other ? `–${q.other}` : ''}`]), () => String(pairs.findIndex((q) => near(q.d, look.ridge))), (v) => apply({ ridge: pairs[+v].d }));
     }
-    if (look.roof === 'shed') {
+    if (!roofed && look.roof === 'shed') {
       section('Rises toward').seg(sides.map((q, i) => [String(i), q.name]), () => String(sides.findIndex((q) => look.ridge && q.d[0] * look.ridge[0] + q.d[1] * look.ridge[1] > 0.99)), (v) => apply({ ridge: sides[+v].d }));
     }
-    if (look.roof !== 'flat') section('Pitch').seg([1, 2, 3, 4, 6, 8, 12].map((n) => [String(n), `${n}:12`]), () => String(look.pitch), (v) => apply({ pitch: +v }));
-    section('Overhang').seg([0, 6, 12, 18, 24].map((n) => [String(n), n ? formatInches(n) : 'None']), () => String(look.overhang), (v) => apply({ overhang: +v }));
-    section('Fascia').seg([0, 6, 8, 10, 12].map((n) => [String(n), n ? formatInches(n) : 'None']), () => String(look.fascia), (v) => apply({ fascia: +v }));
+    if (!roofed && look.roof !== 'flat') section('Pitch').seg([1, 2, 3, 4, 6, 8, 12].map((n) => [String(n), `${n}:12`]), () => String(look.pitch), (v) => apply({ pitch: +v }));
+    if (!roofed) section('Overhang').seg([0, 6, 12, 18, 24].map((n) => [String(n), n ? formatInches(n) : 'None']), () => String(look.overhang), (v) => apply({ overhang: +v }));
+    if (!roofed) section('Fascia').seg([0, 6, 8, 10, 12].map((n) => [String(n), n ? formatInches(n) : 'None']), () => String(look.fascia), (v) => apply({ fascia: +v }));
     section('Trim round doors & windows').seg([0, 2.5, 3.5, 5.5].map((n) => [String(n), n ? formatInches(n) : 'None']), () => String(look.casing), (v) => apply({ casing: +v }));
     section('Window sills').seg([['no', 'None'], ['yes', 'Sills']], () => (look.sill ? 'yes' : 'no'), (v) => apply({ sill: v === 'yes' }));
     section('Door sills').seg([['no', 'None'], ['yes', 'Sills']], () => (look.doorSill ? 'yes' : 'no'), (v) => apply({ doorSill: v === 'yes' }));
     section('Walls').seg([['none', 'Plain'], ['lap', 'Lap siding'], ['batten', 'Board & batten'], ['metal', 'Metal siding'], ['stucco', 'Stucco'], ['brick', 'Brick']], () => look.walls, (v) => apply({ walls: v }));
   },
-  summary: () => 'Roof, trim & walls',
+  summary: () => TOOL_POPS.elevlook.title,
 };
 let toolPopFor = null;
 function openToolPop(t) {
