@@ -609,7 +609,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     if (t == null) { const near = [a, b, c].filter(finite); t = near.length ? Math.max(...near) : zFront; }
     if (cls) return { cls, t };
     if (!finite(a) || !finite(b)) return { cls: 'sil', t };
-    return { cls: Math.abs(a - b) > 6 ? 'ovl' : 'fold', t };
+    return { cls: Math.abs(a - b) > 6 ? 'ovl' : 'fold', t, gap: Math.abs(a - b) };
   };
   let weighing = false;
   const line = (pts, weight = 'medium', key = null, extra = {}) => {
@@ -619,7 +619,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     // along it, every 3" or so: what kind of edge it is there and how near; runs of one kind become
     // one line each (their widths are set when the lines are tidied, by each straight piece's
     // nearest point: see cleanLines)
-    const runs = [];
+    const runs = [], js = [];
     let cur = null;
     for (let i = 1; i < pts.length; i++) {
       const A = pts[i - 1], B = pts[i], L = Math.hypot(B[0] - A[0], B[1] - A[1]);
@@ -628,10 +628,19 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
       for (let j = i === 1 ? 0 : 1; j <= k; j++) {
         const u = j / k, q = [A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u];
         const tq = ts ? ts[i - 1] + (ts[i] - ts[i - 1]) * u : null;
-        const jd = judge(q, nrm, cls, tq);
-        if (!cur || cur.cls !== jd.cls) { if (cur) { cur.pts.push(q); cur.ts.push(jd.t); } cur = { cls: jd.cls, pts: [], ts: [] }; runs.push(cur); }
-        cur.pts.push(q); cur.ts.push(jd.t);
+        js.push({ q, jd: judge(q, nrm, cls, tq) });
       }
+    }
+    // (along one edge, a fold or an overlap only just either side of the line between them — a
+    // fascia's foot over its soffit, on a roof a little out of square — is all one, as most of it is)
+    const gaps = js.filter((v) => v.jd.gap != null).map((v) => v.jd.gap).sort((x, y) => x - y);
+    if (gaps.length) {
+      const c = gaps[gaps.length >> 1] > 6 ? 'ovl' : 'fold';
+      for (const v of js) if (v.jd.gap != null && v.jd.gap > 3 && v.jd.gap < 12) v.jd.cls = c;
+    }
+    for (const { q, jd } of js) {
+      if (!cur || cur.cls !== jd.cls) { if (cur) { cur.pts.push(q); cur.ts.push(jd.t); } cur = { cls: jd.cls, pts: [], ts: [] }; runs.push(cur); }
+      cur.pts.push(q); cur.ts.push(jd.t);
     }
     runs.forEach((R, i) => { if (R.pts.length > 1) out.push({ k: 'line', key: i ? `${key}~${i}` : key, pts: R.pts, weight, ...rest, cls: R.cls, ts: R.ts }); });
   };
