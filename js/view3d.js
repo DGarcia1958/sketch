@@ -13,7 +13,7 @@ import { heightRules, wallTopAt, floorFootprint } from './elevation.js';
 import { roofSolids, roofGeometry } from './roof.js';
 import { groundModel } from './ground.js';
 import { patioZ, sharedEdge } from './patio.js';
-import { SANTA_FE, sunPosition, sunTimes, sunVector, compassName, clockText, utcOffset } from './sun.js';
+import { sunSetting, sunPosition, sunTimes, sunVector, compassName, clockText, utcOffset } from './sun.js';
 
 const DOOR_HEAD = 80, WIN_SILL = 36, WIN_HEAD = 84, EYE = 64;
 const MAT = { wall: 0, roof: 1, roofEdge: 2, ceiling: 3, ground: 4, terrain: 5 }; // (terrain: the shaped ground, gridded)
@@ -616,8 +616,7 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
   let SUN = v3norm([0.55, -0.45, 0.9]), sunUp = true;
   function sunState() {
     const s = (getSun && getSun()) || {};
-    const today = new Date(), iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    return { lat: s.lat ?? SANTA_FE.lat, lon: s.lon ?? SANTA_FE.lon, date: s.date || iso, time: s.time ?? 900, north: s.north || 0 };
+    return { ...sunSetting(s), north: s.north || 0 };
   }
   function updateSun(fill) {
     const s = sunState(), [y, m, d] = s.date.split('-').map(Number);

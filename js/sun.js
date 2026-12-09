@@ -64,3 +64,16 @@ export function clockText(minutes) {
   const h = Math.floor(minutes / 60) % 24, mm = Math.round(minutes % 60);
   return `${((h + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 }
+
+// A drawing's sun setting ({ lat, lon, date 'YYYY-MM-DD', time: clock minutes }; any left out: Santa Fe,
+// today, 3 PM), filled in.
+export function sunSetting(s = {}) {
+  const t = new Date(), iso = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  return { lat: s.lat ?? SANTA_FE.lat, lon: s.lon ?? SANTA_FE.lon, date: s.date || iso, time: s.time ?? 900 };
+}
+// ...and where the sun is then: its height and bearing, and the direction toward it in the model
+export function sunFor(s, north) {
+  const f = sunSetting(s), [y, m, d] = f.date.split('-').map(Number);
+  const p = sunPosition(f.lat, f.lon, y, m, d, f.time);
+  return { ...f, alt: p.alt, az: p.az, up: p.alt > 0.5, vec: sunVector(p.alt, p.az, north) };
+}
