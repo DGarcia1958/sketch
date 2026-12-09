@@ -739,16 +739,35 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
   // Ground line, heavier, running on past both ends (following the ground where it slopes)
   if (!spots.length && !patios.length) line([[xmin - RUN_ON, 0], [xmax + RUN_ON, 0]], 'heavy', 'G', { w: 4.5, earth: true });
   else {
-    // (every 6", and both sides of any step, so a patio's ends stay crisp)
+    // the heavy line at the grade of each part of the building, broken where the grade steps
+    // from one wall to another farther back or forward: no line up or down the wall there. The nearer
+    // part's line runs on a little past its end, along its own slope; the one behind starts at its wall.
     const xs = (i) => xmin + (i + 0.5) * STEP;
-    const pts = [[xmin - RUN_ON, gline[0]]];
+    const dep = (i) => (front[i] ? depthAt(front[i], xs(i)) : ptop[i] != null && occ[i] ? occ[i].z : -Infinity);
+    const planOf = (x, z) => [r[0] * x + d[0] * z, r[1] * x + d[1] * z];
+    const gradeIn = (x, z) => { const p = planOf(x, z + 12), pz = slabs.length ? patioAt(slabs, p) : null; return pz != null ? pz : gradeAt(spots, p); };
+    const parts = [];
+    let cur = null;
     for (let i = 0; i < n; i++) {
-      const step = i > 0 && Math.abs(gline[i] - gline[i - 1]) > 0.25;
-      if (step) pts.push([xs(i - 1), gline[i - 1]], [xs(i), gline[i]]);
-      else if (i % 12 === 0) pts.push([xs(i), gline[i]]);
+      if (cur && Math.abs(gline[i] - gline[i - 1]) > 1) { parts.push(cur); cur = null; }
+      if (!cur) cur = { i0: i, pts: [] };
+      cur.i1 = i;
+      if ((i - cur.i0) % 12 === 0 || Math.abs(gline[i] - cur.pts[cur.pts.length - 1][1]) > 0.25) cur.pts.push([xs(i), gline[i]]);
     }
-    pts.push([xmax, gline[n - 1]], [xmax + RUN_ON, gline[n - 1]]);
-    line(pts, 'heavy', 'G', { w: 4.5, earth: true });
+    if (cur) parts.push(cur);
+    for (const [k, P] of parts.entries()) {
+      const pts = [[xs(P.i0) - STEP / 2, gline[P.i0]], ...P.pts.filter((q) => q[0] > xs(P.i0) - STEP / 2 + 0.1), [xs(P.i1) + STEP / 2, gline[P.i1]]];
+      // at each end: run on past it where the part beyond is farther back (or the elevation ends)
+      const ext = (i, j, sgn) => {
+        const zi = dep(i), x0 = xs(i) + (sgn * STEP) / 2, out = [];
+        if (j >= 0 && j < n && dep(j) >= zi - 0.5) return out; // (the next part is as near or nearer: this one stops at it)
+        const z = zi === -Infinity ? null : zi;
+        for (let t = 6; t <= RUN_ON + 0.1; t += 6) { const x = x0 + sgn * t; out.push([x, z == null ? gline[i] : gradeIn(x, z)]); }
+        return out;
+      };
+      const left = ext(P.i0, P.i0 - 1, -1).reverse(), right = ext(P.i1, P.i1 + 1, 1);
+      line([...left, ...pts, ...right], 'heavy', k ? `G:${k}` : 'G', { w: 4.5, earth: true });
+    }
   }
   // Patios: the top of each front edge seen, and its ends down to the ground; where a patio meets a
   // wall behind it, a light line along the wall's foot
@@ -925,7 +944,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
   // (the title: centred, clear below the ground line's lowest point, and its shading)
   const title = `${compass(d, northDeg)} ELEVATION`, th = 12;
   let gLow = 0;
-  for (const it of out) if (it.k === 'line' && it.key === 'G') for (const q of it.pts) gLow = Math.min(gLow, q[1]);
+  for (const it of out) if (it.k === 'line' && /^G(:|$)/.test(it.key)) for (const q of it.pts) gLow = Math.min(gLow, q[1]);
   out.push({ k: 'text', key: 'T:title', x: (xmin + xmax) / 2 - measureText(title, th).w / 2, hTop: gLow - 20, text: title, h: th, bold: true });
   const xL = xmin - RUN_ON - 12, mh = 5;
   const marks = floors.length > 1 || floors[0].level
@@ -948,7 +967,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     out.push({ k: 'text', key: `${key}:t`, x: x0, hTop: lev + 3 + mh, text, h: mh, bold: false });
   }
   // Tidy: one line for each straight piece, corner to corner (see cleanLines)
-  const keepWhole = (it) => it.key === 'G' || /:m$/.test(it.key) || /:k\d+$/.test(it.key);
+  const keepWhole = (it) => /^G(:|$)/.test(it.key) || /:m$/.test(it.key) || /:k\d+$/.test(it.key);
   const tidy = cleanLines(out.filter((it) => it.k === 'line'), widthOf, keepWhole);
   const final = [...out.filter((it) => it.k !== 'line'), ...tidy];
   // lighter lines first, so where two lines meet the heavier one shows on top
