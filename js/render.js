@@ -1523,7 +1523,6 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false, revising = fal
     ctx.restore();
   }
   // Patios: outline dashed, their level at the high side, and an arrow down the slope to the low side's level
-  const slopeTxt = (v) => ({ 0.125: '1/8', 0.25: '1/4', 0.375: '3/8', 0.5: '1/2', 0.75: '3/4' }[v] || String(+v.toFixed(3))); // (the note font has no ¼)
   for (const pa of elements) {
     if (pa.type !== 'patio' || !pa.pts || pa.pts.length < 3) continue;
     ctx.save();
@@ -1537,7 +1536,7 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false, revising = fal
     if (!dr || hideSlopes) { levelTarget(ctx, m, fmtLv(patioZ(pa, m) + planDatum), s); ctx.restore(); continue; }
     // sloped: the target against its high side, with the high side's level; from it an arrow away down the
     // slope, the level on one side of it and the slope on the other (read from the bottom or the right)
-    const lt = fmtLv((pa.level || 0) + planDatum), note = `SLOPE ${slopeTxt(pa.lowLevel != null ? Math.round(dr.slope * 100) / 100 : pa.slope)}"/FT`, nh = hs * 0.85, u = dr.u;
+    const lt = fmtLv((pa.level || 0) + planDatum), note = 'SLOPE', nh = hs * 0.85, u = dr.u;
     levelTarget(ctx, m, '', s);
     const W = Math.max(measureText(lt, hs).w, measureText(note, nh).w), a0 = r * 1.5, a1 = r * 1.7 + W + 6;
     ctx.save(); ctx.translate(m[0], m[1]); ctx.rotate(Math.atan2(u[1], u[0]));
