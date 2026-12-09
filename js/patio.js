@@ -22,7 +22,9 @@ export function patioDrain(pa) {
   const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   if (inPoly([mid[0] + u[0], mid[1] + u[1]], P)) u = [-u[0], -u[1]];
   if (hi) u = [-u[0], -u[1]]; // (down the slope: inward from the high edge)
-  const s0 = Math.min(...P.map((q) => q[0] * u[0] + q[1] * u[1]));
+  // (measured from the high edge itself: a part of the outline reaching past it, such as a bump past
+  // the house's corner, carries the slope on up beyond it)
+  const s0 = hi ? Math.min(a[0] * u[0] + a[1] * u[1], b[0] * u[0] + b[1] * u[1]) : Math.min(...P.map((q) => q[0] * u[0] + q[1] * u[1]));
   const s1 = Math.max(...P.map((q) => q[0] * u[0] + q[1] * u[1]));
   return { u, s0, run: s1 - s0 };
 }
