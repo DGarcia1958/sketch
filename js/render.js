@@ -787,6 +787,7 @@ export function drawElements(ctx, elements, opts) {
   drawFloorEdges(L, edges, s, ink);
   drawOpenings(L, elements, byId, s, inkFor, lw);
   if (!pencil) paintWallFills(); // (after the openings: window mullions take the wall's fill too)
+  drawHighWindows(L, elements, byId, s, inkFor);
 
   // Single lines
   L.save();
@@ -1068,6 +1069,24 @@ function mullionPolys(op, w, e = 0) {
   });
 }
 
+// High windows, above the plan's cut: the wall runs on solid, and each window's drawn dashed in it
+// (its glass, and its jambs across the wall), over the walls' fills.
+function drawHighWindows(ctx, elements, byId, s, inkFor) {
+  ctx.save();
+  ctx.lineCap = 'butt'; ctx.lineWidth = 1.2 / s; ctx.setLineDash([5 / s, 3 / s]);
+  for (const op of elements) {
+    if (!isHighOpening(op)) continue;
+    const w = byId.get(op.wallId);
+    if (!w) continue;
+    const g = openingGeom(op, w), h = g.thick / 2;
+    ctx.strokeStyle = inkFor(op.id);
+    ctx.beginPath();
+    ctx.moveTo(...g.a); ctx.lineTo(...g.b);
+    for (const e of [g.a, g.b]) { ctx.moveTo(...add(e, mul(g.n, h))); ctx.lineTo(...add(e, mul(g.n, -h))); }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
 function drawOpenings(ctx, elements, byId, s, inkFor, wallLw = 2.4 / s) {
   ctx.save();
   ctx.lineCap = 'butt';
@@ -1078,17 +1097,8 @@ function drawOpenings(ctx, elements, byId, s, inkFor, wallLw = 2.4 / s) {
     const g = openingGeom(op, w);
     const h = g.thick / 2;
     ctx.strokeStyle = inkFor(op.id);
-    if (isHighOpening(op)) {
-      // a high window, above the plan's cut: the wall runs on solid, and the window's drawn dashed in
-      // it (its glass, and its jambs across the wall)
-      ctx.save();
-      ctx.lineWidth = 1.2 / s; ctx.setLineDash([5 / s, 3 / s]);
-      ctx.beginPath();
-      ctx.moveTo(...g.a); ctx.lineTo(...g.b);
-      for (const e of [g.a, g.b]) { ctx.moveTo(...add(e, mul(g.n, h))); ctx.lineTo(...add(e, mul(g.n, -h))); }
-      ctx.stroke();
-      ctx.restore();
-    } else if (op.kind === 'window') {
+    if (isHighOpening(op)) continue; // (drawn over the wall fills: drawHighWindows)
+    if (op.kind === 'window') {
       // Wall faces across the opening: light and thin. Glass: one line, a little lighter than the walls.
       ctx.save();
       ctx.globalAlpha = 0.5;
