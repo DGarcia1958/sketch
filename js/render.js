@@ -1602,12 +1602,6 @@ function drawLiveElevations(ctx, elements, s, inkFor, erasingKeys) {
     if (el.type !== 'elev' || el.ref) continue; // (a reference elevation: drawn by the app, on screen only)
     const v = elevHook.view(el), ink = inkFor(el.id);
     for (const f of v.fills || []) drawTexture(ctx, f, s, ink); // (stucco walls, under the lines)
-    if (v.shades && v.shades.length) {
-      // (the sun's shadows: a light tone, laid down in one go so where pieces meet it doesn't double)
-      ctx.save(); ctx.fillStyle = ink; ctx.globalAlpha = 0.2; ctx.beginPath();
-      for (const P of v.shades) { ctx.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]); ctx.closePath(); }
-      ctx.fill('nonzero'); ctx.restore();
-    }
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     for (const l of v.lines) {

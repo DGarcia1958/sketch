@@ -21,8 +21,6 @@ import { measureText } from './font.js';
 import { CATALOG, ELEV_CATALOG, STYLE_OF, LOCKED_SHAPES, findItem, drawPiece, pieceOutline } from './furniture.js';
 import { saveDrawing, getDrawing, deleteDrawing, listDrawings, requestPersistence } from './store.js';
 import { create3DView, buildScene } from './view3d.js';
-import { sunSetting, sunFor, clockText } from './sun.js';
-import { shadowTester } from './shadow.js';
 import { groundModel, contourZ } from './ground.js';
 
 const $ = (s) => document.querySelector(s);
@@ -5438,31 +5436,17 @@ function uprightElev(e) {
   const a = -Math.PI / 2 - Math.atan2(e.ey[1], e.ey[0]);
   return Math.abs(Math.sin(a / 2)) < 1e-6 ? e : turnElev(e, a);
 }
-// The sun's shadows for a plan's elevations: the model seen from the sun (worked out once for all its
-// elevations, while the plan and the sun stay the same)
-let shadowCache = null;
-function elevShadows(planEls, site, plan, north) {
-  const sun = sunFor(plan.sun, north), key = JSON.stringify([sunSetting(plan.sun), north]);
-  if (!sun.up) return null; // (the sun's down: no shadows)
-  if (shadowCache && shadowCache.planEls === planEls && shadowCache.floorEls === plan.floorEls && shadowCache.key === key) return shadowCache.sh;
-  let sh = null;
-  try { const sc = buildScene({ ...site, contours: [], spots: [] }, { roof: true }); sh = sc ? { shadow: shadowTester(sc, sun.vec), sun: sun.vec } : null; } catch (err) { console.error(err); }
-  shadowCache = { planEls, floorEls: plan.floorEls, key, sh };
-  return sh;
-}
 function elevView(e) {
   let v = elevWorld.get(e);
   const plan = planOf(e);
   // (while a wall's height is being dragged on an elevation, show it as it goes)
   const planEls = plan ? (plan === doc && preview && drag && drag.kind === 'wallTop' ? preview : plan.elements) : null;
   let L = elevLocal.get(e.id);
-  const sunKey = plan && e.shadows !== false ? JSON.stringify(sunSetting(plan.sun)) : '';
-  if (!L || L.planEls !== planEls || L.floorEls !== (plan && plan.floorEls) || L.floors !== (plan && plan.floors) || L.d !== e.d || L.H !== e.H || L.look !== e.look || L.north !== northOf(plan) || L.sunKey !== sunKey) {
+  if (!L || L.planEls !== planEls || L.floorEls !== (plan && plan.floorEls) || L.floors !== (plan && plan.floors) || L.d !== e.d || L.H !== e.H || L.look !== e.look || L.north !== northOf(plan)) {
     let site = null;
     if (plan) { ensureFloors(plan); site = siteOf({ ...plan, elements: planEls }); }
-    const sh = sunKey && site ? elevShadows(planEls, site, plan, northOf(plan)) : null;
-    L = { planEls, floorEls: plan && plan.floorEls, floors: plan && plan.floors, d: e.d, H: e.H, look: e.look, north: northOf(plan), sunKey,
-      local: planEls ? projectElevation(planEls, e.d, e.H, northOf(plan), idealCenter, e.look, site, sh || {}) : [] };
+    L = { planEls, floorEls: plan && plan.floorEls, floors: plan && plan.floors, d: e.d, H: e.H, look: e.look, north: northOf(plan),
+      local: planEls ? projectElevation(planEls, e.d, e.H, northOf(plan), idealCenter, e.look, site) : [] };
     elevLocal.set(e.id, L);
     v = null;
   }
@@ -5470,11 +5454,10 @@ function elevView(e) {
   const P = (x, h) => [e.O[0] + e.ex[0] * x + e.ey[0] * h, e.O[1] + e.ex[1] * x + e.ey[1] * h];
   const hidden = new Set(e.hidden || []);
   const ang = Math.atan2(e.ex[1], e.ex[0]);
-  v = { local: L.local, lines: [], texts: [], wins: [], doors: [], fills: [], shades: [], title: '', missing: !planEls };
+  v = { local: L.local, lines: [], texts: [], wins: [], doors: [], fills: [], title: '', missing: !planEls };
   for (const it of L.local) {
     if (it.k === 'win') { v.wins.push(it); continue; }
     if (it.k === 'pick') { v.pick = it.at; continue; }
-    if (it.k === 'shade') { v.shades.push(it.pts.map(([x, h]) => P(x, h))); continue; }
     if (it.k === 'stucco') { if (!hidden.has(it.key)) v.fills.push({ key: it.key, pts: it.pts.map(([x, h]) => P(x, h)), holes: it.holes.map((hl) => hl.map(([x, h]) => P(x, h))), texture: 'stucco' }); continue; }
     if (hidden.has(it.key) || hidden.has(it.key.split('~')[0])) continue;
     if (it.k === 'door') { v.doors.push(it); continue; }
@@ -7675,11 +7658,6 @@ function renderOptionsBar() {
         button('⟲ 90°', () => rotateSelection(-90));
         button('⟳ 90°', () => rotateSelection(90));
         toolPopButton('elevlook', box);
-        { // the sun's shadows (as set in the 3D view's Sun…), on or off for this elevation
-          const plan = planOf(e), sn = plan ? sunFor(plan.sun, northOf(plan)) : null;
-          const when = sn ? ` (${new Date(sn.date + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${clockText(sn.time)})` : '';
-          button(e.shadows === false ? 'Shadows: off' : `Shadows: on${when}`, () => updateSelected((x) => ({ ...x, shadows: x.shadows === false })));
-        }
         // which way is north names the elevations (the drawing's North setting, also in Export's sheet setup)
         button(`Wall height ${formatInches(e.H)}…`, () => {
           const ans = prompt('Wall height', formatInches(e.H));

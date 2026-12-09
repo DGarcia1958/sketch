@@ -106,7 +106,6 @@ export function elevationPlacements(elements, wall, p, H, centerOf = wallCenter,
 // What an elevation shows, in its own frame (x, h): lines, notes and windows.
 //   { k: 'line', key, pts, weight, faint? }   { k: 'text', key, x, hTop, text, h, bold }
 //   { k: 'win', key, opId, x0, x1, sill, head, xs0, kx }  (a window: x of its start, and x per inch along it)
-//   { k: 'shade', key, pts }  (an area in shadow, with opts.shadow)
 // look: the shared roof, trim and wall settings (see DEFAULT_LOOK).
 export const DEFAULT_LOOK = {
   roof: 'flat',   // 'flat' | 'shed' | 'gable'
@@ -388,7 +387,7 @@ export function wallTopAt(HR, w, p, u, bot, top) {
   return z == null ? top : z;
 }
 
-export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter, look = DEFAULT_LOOK, site = null, opts = {}) {
+export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter, look = DEFAULT_LOOK, site = null) {
   look = { ...DEFAULT_LOOK, ...look };
   // Heights are worked out from the main floor (at 0 here) whatever level it's given (a 100'-0" datum,
   // say): every floor level and roof plate is taken relative to it (ground spots and patios are given from it already), and the notes add it back.
@@ -590,51 +589,6 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
 
   const out = [];
   const rk = (v) => Math.round(v * 2) / 2;
-  // Shadows (opts.shadow: (model point) => in shadow; opts.sun: the direction toward the sun, model):
-  // what of the walls seen is in shadow, as toned areas. A face turned away from the sun is all in
-  // shade; else each point on it is tested (just off its face).
-  if (opts.shadow && opts.sun) {
-    const S = opts.sun, DH = 1;
-    const shadedIn = (i) => {
-      const x = xmin + (i + 0.5) * STEP, iv = [];
-      for (const sg of stack[i] || []) {
-        const f = sg.f; let nn = [-f.dir[1], f.dir[0]]; const ln = Math.hypot(nn[0], nn[1]) || 1; nn = [nn[0] / ln, nn[1] / ln];
-        if (nn[0] * d[0] + nn[1] * d[1] < 0) nn = [-nn[0], -nn[1]];
-        const z = depthAt(f, x), p = [r[0] * x + d[0] * z + nn[0], r[1] * x + d[1] * z + nn[1]];
-        if (nn[0] * S[0] - nn[1] * S[1] <= 0.02) { iv.push([sg.lo, sg.hi]); continue; } // (turned away from the sun)
-        let start = null;
-        for (let h = sg.lo + DH / 2; h < sg.hi; h += DH) {
-          const sh = opts.shadow([p[0], -p[1], h]);
-          if (sh && start == null) start = Math.max(sg.lo, h - DH / 2);
-          if (!sh && start != null) { iv.push([start, h - DH / 2]); start = null; }
-        }
-        if (start != null) iv.push([start, sg.hi]);
-      }
-      // (joined where they touch)
-      iv.sort((a, b) => a[0] - b[0]);
-      return iv.reduce((m, q) => { const l = m[m.length - 1]; if (l && q[0] <= l[1] + 0.01) l[1] = Math.max(l[1], q[1]); else m.push([...q]); return m; }, []);
-    };
-    // traced into outlines: runs of overlapping intervals from one sample to the next
-    let open = [], k = 0;
-    const finish = (run) => {
-      const top = run.top, bot = run.bot.slice().reverse();
-      const simp = (P) => simplifyIdx(P, 0.3).map((j) => P[j]);
-      const pts = [...simp(top), ...simp(bot)];
-      if (pts.length >= 3) out.push({ k: 'shade', key: `SH:${k++}`, pts });
-    };
-    for (let i = 0; i < n; i++) {
-      const xl = xmin + i * STEP, xr = xl + STEP, iv = shadedIn(i), next = [];
-      for (const [lo, hi] of iv) {
-        const j = open.findIndex((run) => run.last[0] < hi && run.last[1] > lo);
-        const run = j >= 0 ? open.splice(j, 1)[0] : { top: [], bot: [] };
-        run.top.push([xl, hi], [xr, hi]); run.bot.push([xl, lo], [xr, lo]); run.last = [lo, hi];
-        next.push(run);
-      }
-      for (const run of open) finish(run);
-      open = next;
-    }
-    for (const run of open) finish(run);
-  }
   // Line weights: what's nearest is drawn heaviest, fading over the building's depth; and at any
   // depth, an outline against the sky or the ground (sil) is heaviest, then an edge in front of
   // something farther back (ovl), then a fold within one surface (fold). Doors and windows, and
