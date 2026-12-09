@@ -653,7 +653,7 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
     gl.uniform3fv(u.uCam, eye);
     gl.uniform3fv(u.uColors, new Float32Array(look.colors.flat()));
     gl.uniform1f(u.uAmb, look.amb); gl.uniform1f(u.uDiff, look.diff);
-    gl.uniform1f(u.uGrid, st.grid ? 24 : 0); gl.uniform3fv(u.uGridC, look.edge); // (every 2 feet)
+    gl.uniform1f(u.uGrid, st.grid ? 12 : 0); gl.uniform3fv(u.uGridC, look.edge); // (every foot)
     gl.uniform1i(u.uShadows, look.shadows ? 1 : 0);
     gl.uniform1f(u.uTexel, 1 / shadow.size);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadow.tex); gl.uniform1i(u.uShadow, 0);
