@@ -303,10 +303,23 @@ export function roofSolids(roofs) {
       if ((r.overhang || 0) > 0) {
         const w = sub(l.B, l.A), Lw2 = dot(w, w) || 1;
         const back = (P) => { const t = Math.max(0, Math.min(1, dot(sub(P, l.A), w) / Lw2)); return [l.A[0] + w[0] * t, l.A[1] + w[1] * t]; };
+        // (its ends, where it meets the next piece or the soffit round the corner, are drawn only where
+        // the underside folds there, as at a hip; across one sloping underside they're no edge at all)
+        const fold = (a, b) => {
+          if (g.planes.length < 2) return false;
+          const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], u = sub(b, a), Lu = Math.hypot(u[0], u[1]) || 1, nrm = [-u[1] / Lu, u[0] / Lu];
+          const which = (p) => { let best = 0; g.planes.forEach((q, j) => { if (q.under(p) < g.planes[best].under(p) - 1e-6) best = j; }); return best; };
+          return which([m[0] + nrm[0], m[1] + nrm[1]]) !== which([m[0] - nrm[0], m[1] - nrm[1]]);
+        };
+        const nb = (j) => g.lines[(j + n) % n];
         for (let k = 1; k < uniq.length; k++) {
           const P = [A[0] + v[0] * uniq[k - 1], A[1] + v[1] * uniq[k - 1]], Q = [A[0] + v[0] * uniq[k], A[1] + v[1] * uniq[k]];
-          const pP = back(P), pQ = back(Q);
-          out.push({ pts3: [[P[0], P[1], g.underAt(P)], [Q[0], Q[1], g.underAt(Q)], [pQ[0], pQ[1], g.underAt(pQ)], [pP[0], pP[1], g.underAt(pP)]], kind: 'soffit', roofId: r.id });
+          const pP = back(P), pQ = back(Q), skip = new Set();
+          // (shared with the soffit beside it: the next piece of this edge, or the next edge's, unless that's a parapet)
+          const sharedStart = k > 1 || !nb(i - 1).parapet, sharedEnd = k < uniq.length - 1 || !nb(i + 1).parapet;
+          if (sharedEnd && !fold(Q, pQ)) skip.add(1);
+          if (sharedStart && !fold(pP, P)) skip.add(3);
+          out.push({ pts3: [[P[0], P[1], g.underAt(P)], [Q[0], Q[1], g.underAt(Q)], [pQ[0], pQ[1], g.underAt(pQ)], [pP[0], pP[1], g.underAt(pP)]], kind: 'soffit', roofId: r.id, skip });
         }
       }
     }
