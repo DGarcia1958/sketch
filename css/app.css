@@ -277,6 +277,12 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 #view3d .stage3d { position: relative; flex: 1; min-height: 0; }
 #view3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
 #view3d .msg3d { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+#view3d .sun3d { position: absolute; left: 10px; top: 10px; z-index: 2; width: min(420px, calc(100% - 20px)); padding: 10px 12px; border-radius: 12px; background: rgba(15, 30, 60, 0.88); color: #e6edf7; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+#view3d .sun3d[hidden] { display: none; }
+#view3d .sun3d label { display: flex; align-items: center; gap: 8px; }
+#view3d .sun3d input[type="text"], #view3d .sun3d input[type="date"] { flex: 1; font: inherit; padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.25); background: rgba(255,255,255,0.08); color: inherit; }
+#view3d .sun3d input[type="range"] { width: 100%; height: 32px; }
+#view3d .sun3d .sunread { font-size: 12px; color: #b9c6da; }
 body.v3-full #toast { position: fixed; }
 
 /* Settings: Style, Grid and Feel as tabs of one panel */

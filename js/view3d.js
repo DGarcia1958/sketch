@@ -1,6 +1,6 @@
 // The 3D view: the building as a model, built from the plan (walls to the heights the elevations
 // give them, openings cut through, roofs), drawn with WebGL2.
-//   Look: 'blueprint' (dark blue, white edges) or 'white' (a white study model, sun and shadows).
+//   Look: a white study model, lit by the sun (from the drawing's place, date and time), with shadows.
 //   Roof on: roofs and ceilings shown; off: hidden, walls at their full heights (a dollhouse).
 //   Orbit: one finger turns it, two pinch to zoom and drag to pan. Walk: tap a spot on the floor to
 //   stand there at eye height; drag to look round; pinch to step forward or back.
@@ -13,6 +13,7 @@ import { heightRules, wallTopAt, floorFootprint } from './elevation.js';
 import { roofSolids, roofGeometry } from './roof.js';
 import { groundModel } from './ground.js';
 import { patioZ, sharedEdge } from './patio.js';
+import { SANTA_FE, sunPosition, sunTimes, sunVector, compassName, clockText, utcOffset } from './sun.js';
 
 const DOOR_HEAD = 80, WIN_SILL = 36, WIN_HEAD = 84, EYE = 64;
 const MAT = { wall: 0, roof: 1, roofEdge: 2, ceiling: 3, ground: 4, terrain: 5 }; // (terrain: the shaped ground, gridded)
@@ -20,10 +21,6 @@ const LOOKS = {
   white: {
     bg: [0.91, 0.93, 0.95], edge: [0.18, 0.2, 0.24], edgeA: 0.55, amb: 0.5, diff: 0.55, shadows: true,
     colors: [[0.97, 0.96, 0.94], [0.8, 0.78, 0.75], [0.9, 0.89, 0.87], [0.98, 0.98, 0.98], [0.84, 0.87, 0.82], [0.84, 0.87, 0.82]],
-  },
-  blueprint: {
-    bg: [0.043, 0.165, 0.322], edge: [0.95, 0.97, 1], edgeA: 0.9, amb: 0.62, diff: 0.38, shadows: false,
-    colors: [[0.16, 0.31, 0.52], [0.12, 0.25, 0.44], [0.14, 0.28, 0.48], [0.16, 0.31, 0.52], [0.06, 0.19, 0.37], [0.06, 0.19, 0.37]],
   },
 };
 
@@ -515,24 +512,31 @@ function compile(gl, vs, fs) {
   return { p, u };
 }
 
-export function create3DView(container, { getSite, getKey, onClose, onMode, toast }) {
+export function create3DView(container, { getSite, getKey, getSun, setSun, onClose, onMode, toast }) {
   container.innerHTML = `
     <div class="bar3d">
       <button class="btn" data-a="close" title="Back to the plan">◀︎ Plan</button>
       <div class="seg seg3d" data-g="layout"><button data-v="full">Full screen</button><button data-v="split">Side by side</button></div>
       <button class="btn" data-a="roof"></button>
       <button class="btn" data-a="grid" hidden></button>
-      <div class="seg seg3d" data-g="look"><button data-v="blueprint">Blueprint</button><button data-v="white">White model</button></div>
       <div class="seg seg3d" data-g="nav"><button data-v="orbit">Orbit</button><button data-v="walk">Walk</button></div>
       <button class="btn" data-a="reset">Reset view</button>
+      <button class="btn" data-a="sun">Sun…</button>
       <span class="hint3d"></span>
     </div>
-    <div class="stage3d"><canvas></canvas></div>`;
+    <div class="stage3d"><canvas></canvas>
+      <div class="sun3d" hidden>
+        <label>Location <input type="text" data-s="loc" inputmode="text" placeholder="35.687, -105.938" title="Latitude, longitude (as copied from a map)"></label>
+        <label>Date <input type="date" data-s="date"></label>
+        <input type="range" data-s="time" min="0" max="1440" step="5">
+        <div class="sunread"></div>
+      </div>
+    </div>`;
   const canvas = container.querySelector('canvas'), stage = container.querySelector('.stage3d');
   const hint = container.querySelector('.hint3d');
   const st = { layout: 'full', look: 'white', roof: true, grid: true, nav: 'orbit' };
   try { Object.assign(st, JSON.parse(localStorage.getItem('sketch3d') || '{}')); } catch (_) { /* (none saved) */ }
-  st.nav = 'orbit';
+  st.nav = 'orbit'; st.look = 'white'; // (the white study model only, now)
   const save = () => localStorage.setItem('sketch3d', JSON.stringify({ layout: st.layout, look: st.look, roof: st.roof, grid: st.grid }));
 
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false });
@@ -606,7 +610,44 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
 
   // ----- drawing -----
   let dirty = true, raf = 0, open = false, lastKey = null, rebuildTimer = 0;
-  const SUN = v3norm([0.55, -0.45, 0.9]); // (from the south-east, high: plan north is up)
+  // ----- the sun: from the drawing's place, a date and a time of day -----
+  const sunPanel = container.querySelector('.sun3d'), sunRead = sunPanel.querySelector('.sunread');
+  const fLoc = sunPanel.querySelector('[data-s="loc"]'), fDate = sunPanel.querySelector('[data-s="date"]'), fTime = sunPanel.querySelector('[data-s="time"]');
+  let SUN = v3norm([0.55, -0.45, 0.9]), sunUp = true;
+  function sunState() {
+    const s = (getSun && getSun()) || {};
+    const today = new Date(), iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    return { lat: s.lat ?? SANTA_FE.lat, lon: s.lon ?? SANTA_FE.lon, date: s.date || iso, time: s.time ?? 900, north: s.north || 0 };
+  }
+  function updateSun(fill) {
+    const s = sunState(), [y, m, d] = s.date.split('-').map(Number);
+    const p = sunPosition(s.lat, s.lon, y, m, d, s.time);
+    sunUp = p.alt > 0.5;
+    SUN = sunUp ? v3norm(sunVector(p.alt, p.az, s.north)) : [0, 0, 1];
+    const tt = sunTimes(s.lat, s.lon, y, m, d), z = utcOffset(s.lat, s.lon, y, m, d).dst ? 'daylight time' : 'standard time';
+    if (fill) {
+      fLoc.value = `${+s.lat.toFixed(4)}, ${+s.lon.toFixed(4)}`;
+      fDate.value = s.date;
+      fTime.min = tt ? tt.rise : 0; fTime.max = tt ? tt.set : 1440;
+    }
+    fTime.value = s.time;
+    sunRead.textContent = `${clockText(s.time)} (${z})${tt ? ` · sunrise ${clockText(tt.rise)}, sunset ${clockText(tt.set)}` : ''} · ` +
+      (sunUp ? `sun ${Math.round(p.alt)}° up, from the ${compassName(p.az)} (${Math.round(p.az)}°)` : 'the sun is down');
+  }
+  const putSun = (o) => { const s = sunState(); setSun && setSun({ lat: s.lat, lon: s.lon, date: s.date, time: s.time, ...o }); };
+  fLoc.addEventListener('change', () => {
+    const n = (fLoc.value.match(/-?\d+(\.\d+)?/g) || []).map(Number);
+    if (n.length < 2 || Math.abs(n[0]) > 90 || Math.abs(n[1]) > 180) { toast && toast('Type the latitude and longitude, e.g. 35.687, -105.938'); updateSun(true); return; }
+    putSun({ lat: n[0], lon: n[1] }); updateSun(true); redraw();
+  });
+  fDate.addEventListener('change', () => {
+    if (!/^\d{4}-\d\d-\d\d$/.test(fDate.value)) return;
+    // (the same time of day, kept inside the new day's daylight)
+    const s = sunState(), [y, m, d] = fDate.value.split('-').map(Number), tt = sunTimes(s.lat, s.lon, y, m, d);
+    putSun({ date: fDate.value, time: tt ? Math.max(tt.rise, Math.min(tt.set, s.time)) : s.time }); updateSun(true); redraw();
+  });
+  fTime.addEventListener('input', () => { putSun({ time: +fTime.value }); updateSun(false); redraw(); });
+  for (const ev of ['pointerdown', 'touchstart', 'wheel']) sunPanel.addEventListener(ev, (e) => e.stopPropagation());
   function draw() {
     raf = 0;
     if (!open || !ok) return;
@@ -629,10 +670,13 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
     const VP = mul4(perspective(st.nav === 'walk' ? 1.2 : 0.75, w / h, near, far), lookAt(eye, at, [0, 0, 1]));
     viewMats = { VP, eye, w, h };
     // the sun's view, for shadows
-    const Ls = mul4(ortho(-R, R, -R, R, 1, R * 4), lookAt([C[0] + SUN[0] * R * 2, C[1] + SUN[1] * R * 2, C[2] + SUN[2] * R * 2], C, [0, 0, 1]));
+    // (a low sun casts long shadows: the sun's view widened to take them in)
+    const Rs = R * Math.min(3, Math.max(1, 0.7 / Math.max(SUN[2], 0.05)));
+    const up = Math.abs(SUN[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1];
+    const Ls = mul4(ortho(-Rs, Rs, -Rs, Rs, 1, Rs * 4), lookAt([C[0] + SUN[0] * Rs * 2, C[1] + SUN[1] * Rs * 2, C[2] + SUN[2] * Rs * 2], C, up));
     gl.bindVertexArray(vao);
     gl.enable(gl.DEPTH_TEST);
-    if (look.shadows) {
+    if (look.shadows && sunUp) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, shadow.fb);
       gl.viewport(0, 0, shadow.size, shadow.size);
       gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -654,7 +698,7 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
     gl.uniform3fv(u.uColors, new Float32Array(look.colors.flat()));
     gl.uniform1f(u.uAmb, look.amb); gl.uniform1f(u.uDiff, look.diff);
     gl.uniform1f(u.uGrid, st.grid ? 12 : 0); gl.uniform3fv(u.uGridC, look.edge); // (every foot)
-    gl.uniform1i(u.uShadows, look.shadows ? 1 : 0);
+    gl.uniform1i(u.uShadows, look.shadows && sunUp ? 1 : 0);
     gl.uniform1f(u.uTexel, 1 / shadow.size);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadow.tex); gl.uniform1i(u.uShadow, 0);
     gl.drawArrays(gl.TRIANGLES, 0, nVerts);
@@ -831,6 +875,7 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
     container.classList.toggle('full', st.layout === 'full');
     container.classList.toggle('split', st.layout === 'split');
     for (const g of container.querySelectorAll('.seg3d')) for (const b of g.querySelectorAll('button')) b.classList.toggle('on', st[g.dataset.g] === b.dataset.v || (g.dataset.g === 'nav' && walkArm && b.dataset.v === 'walk'));
+    container.querySelector('[data-a="sun"]').classList.toggle('on', !sunPanel.hidden);
     container.querySelector('[data-a="roof"]').textContent = st.roof ? 'Roof: on' : 'Roof: off';
     { const gb = container.querySelector('[data-a="grid"]'); gb.textContent = st.grid ? 'Grid: on' : 'Grid: off'; gb.hidden = !(scene && scene.shaped); }
     if (scene) hint.textContent = st.nav === 'walk' || walkArm ? 'Tap the floor to stand there · drag to look · pinch to step' : 'Drag to turn · pinch to zoom · two fingers to pan';
@@ -843,8 +888,8 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
     if (a === 'roof') { st.roof = !st.roof; save(); rebuild(); }
     if (a === 'grid') { st.grid = !st.grid; save(); }
     if (a === 'reset') { walkArm = false; resetCamera(); }
+    if (a === 'sun') { sunPanel.hidden = !sunPanel.hidden; if (!sunPanel.hidden) updateSun(true); }
     if (g === 'layout') { st.layout = b.dataset.v; save(); onMode && onMode(st.layout); }
-    if (g === 'look') { st.look = b.dataset.v; save(); }
     if (g === 'nav') {
       if (b.dataset.v === 'walk' && st.nav !== 'walk') { walkArm = true; toast('Tap a spot on the floor to stand there'); }
       else if (b.dataset.v === 'orbit') { walkArm = false; st.nav = 'orbit'; }
@@ -856,6 +901,7 @@ export function create3DView(container, { getSite, getKey, onClose, onMode, toas
   function openView() {
     open = true; container.hidden = false;
     syncBar(); onMode && onMode(st.layout);
+    updateSun(true);
     lastKey = null; checkPlan(); redraw();
   }
   function close() {

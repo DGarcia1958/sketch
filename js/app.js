@@ -8258,6 +8258,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveN
 view3d = create3DView($('#view3d'), {
   getSite: () => { if (!doc) return null; ensureFloors(doc); syncStairs(doc); setRoofWalls(planWalls()); return siteOf(doc); },
   getKey: () => doc && doc.elements,
+  // the sun: the drawing's place, date and time of day (kept with the drawing), and its north
+  getSun: () => (doc ? { ...(doc.sun || {}), north: northOf(doc) } : null),
+  setSun: (s) => { if (!doc) return; doc.sun = s; scheduleSave(); },
   onMode: (m) => { document.body.classList.toggle('v3-full', m === 'full'); document.body.classList.toggle('v3-split', m === 'split'); },
   toast: (t) => toast(t),
 });
