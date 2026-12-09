@@ -1664,7 +1664,7 @@ function onPointerMove(e) {
       let r0 = doc.elements.find((x) => x.id === roofDrag.id);
       if (!r0) continue;
       if (roofDrag.ins != null) r0 = polyInsert(r0, roofDrag.ins);
-      const q = roofCornerSnap(wp, r0), k = roofDrag.idx;
+      const q = roofCornerSnap(wp, r0, roofDrag), k = roofDrag.idx;
       roofDrag.d = [q[0] - r0.pts[k][0], q[1] - r0.pts[k][1]];
       let r1 = { ...r0, pts: r0.pts.map((p, i) => (i === k ? q : p)) };
       // dropped on the corner next to it: that corner goes (three at least)
@@ -2530,7 +2530,10 @@ function roofTap(wp) {
     if (hit) { if (hit.id !== roofPick) { roofMixed = roofEdgeMode(hit) === 'mixed' ? hit.id : null; roofTapPar = true; } roofPick = hit.id; roofEdge = null; roofCorner = null; renderOptions(); requestRender(); return; }
     roofPick = null; roofEdge = null; roofCorner = null;
   }
-  const p = dimSnap(wp);
+  // (a wall's corner first, from farther off, as when dragging a roof's corner)
+  let p = null;
+  if (!freeHeld) { const Rw = Math.max(prefs.feel.snapPx * 2.5, 40) / doc.view.scale; let bd = Rw; for (const q of dimTargets().wallCorners || []) { const dd = dist(wp, q); if (dd < bd) { bd = dd; p = [q[0], q[1]]; } } }
+  if (!p) p = dimSnap(wp);
   if (roofPts.length >= 3 && dist(p, roofPts[0]) * doc.view.scale < 16) { finishRoof(); return; }
   // (a second tap on the corner just placed, e.g. a double-registered tap, isn't another corner)
   if (roofPts.length && dist(p, roofPts[roofPts.length - 1]) * doc.view.scale < 8) return;
@@ -2585,14 +2588,23 @@ function shapeRoof(r0, form, opts = {}) {
 }
 // Where a dragged roof corner lands: a wall corner or face nearby (not this roof's own corners
 // or edges, which would hold it where it was), else the grid. Q, held: exactly where the Pencil is.
-function roofCornerSnap(p, roof) {
-  if (freeHeld) return [p[0], p[1]];
+// Wall corners come first, from farther off, and hold: once on one, the corner stays there until
+// the finger is well away from it (st: the drag's own state, which keeps the corner it's on).
+function roofCornerSnap(p, roof, st = {}) {
+  if (freeHeld) { st.lock = null; return [p[0], p[1]]; }
   const own = [...roof.pts, ...roofGeometry(roof).eave];
   const mine = (q) => own.some((o) => Math.abs(o[0] - q[0]) < 0.01 && Math.abs(o[1] - q[1]) < 0.01);
   const s = doc.view.scale;
-  const Rc = Math.max(prefs.feel.snapPx * 1.5, 24) / s, Re = Math.max(prefs.feel.snapPx, 14) / s;
-  const { corners, edges } = dimTargets();
+  const Rc = Math.max(prefs.feel.snapPx * 1.5, 24) / s, Re = Math.max(prefs.feel.snapPx, 14) / s, Rw = Math.max(prefs.feel.snapPx * 2.5, 40) / s;
+  const { corners, edges, wallCorners } = dimTargets();
+  // (a wall corner counts even where this roof's corner already is: so it can go back onto it)
   let best = null;
+  for (const q of wallCorners || []) { const d = dist(p, q); if (d < Rw && (!best || d < best.d)) best = { q, d }; }
+  // held: unless another wall corner is clearly nearer (the wall's other face, a few inches off)
+  if (st.lock) { const dl = dist(p, st.lock); if (dl < Rw * 1.6 && !(best && best.d < dl * 0.5)) return [st.lock[0], st.lock[1]]; }
+  st.lock = null;
+  if (best) { st.lock = best.q; return [best.q[0], best.q[1]]; }
+  best = null;
   for (const q of corners) { if (mine(q)) continue; const d = dist(p, q); if (d < Rc && (!best || d < best.d)) best = { q, d }; }
   if (best) return [best.q[0], best.q[1]];
   for (const e of edges) { if (e.some(mine)) continue; const c = closestOnPolyline(p, e); if (c.d < Re && (!best || c.d < best.d)) best = { q: c.point, d: c.d }; }
@@ -3029,12 +3041,12 @@ function dimTargets() {
     if (q.d >= h - 0.05) return false;
     return closed || !((q.seg === 0 && q.t <= 0) || (q.seg === c.length - 2 && q.t >= 1));
   });
-  const corners = [], edges = [], segs = [];
+  const corners = [], edges = [], segs = [], wallCorners = [];
   for (const W of walls) {
     for (const k of [1, -1]) {
       const face = offsetPolyline(W.c, (k * W.w.thick) / 2, W.closed);
       edges.push(face);
-      face.forEach((p) => corners.push(p));
+      face.forEach((p) => { corners.push(p); wallCorners.push(p); });
       // face segments, with open ends stretched so faces of walls that meet can cross
       const ext = face.map((p) => p.slice());
       if (!W.closed && ext.length > 1) {
@@ -3050,7 +3062,7 @@ function dimTargets() {
   for (let i = 0; i < segs.length; i++) for (let k = i + 1; k < segs.length; k++) {
     if (segs[i].w === segs[k].w) continue;
     const x = segIntersect(segs[i].a, segs[i].b, segs[k].a, segs[k].b);
-    if (x) corners.push(x);
+    if (x) { corners.push(x); wallCorners.push(x); }
   }
   for (const e of els) {
     if (e.type === 'opening') {
@@ -3085,7 +3097,7 @@ function dimTargets() {
     }
     if (roofs.length) for (const l of roofPlanLines(roofs)) corners.push(l.pts[0], l.pts[1]);
   }
-  t = { corners: corners.filter((p) => !hidden(p)), edges };
+  t = { corners: corners.filter((p) => !hidden(p)), edges, wallCorners: wallCorners.filter((p) => !hidden(p)) };
   dimTargetCache.set(doc.elements, t);
   return t;
 }
@@ -4066,11 +4078,15 @@ function moveSelectDrag(wp, sp) {
     let el = byIdMap(els).get(drag.h.id);
     if (!el) return;
     if (drag.ins != null) el = polyInsert(el, drag.ins);
-    const sn = freeHeld ? { kind: 'none', point: wp } : snapPoint(wp, drag.sctx, { grid: prefs.mode === 'straight' });
     const v0 = el.pts[drag.h.idx];
-    const z = stickZero([wp[0] - v0[0], wp[1] - v0[1]], drag.stick || (drag.stick = {}));
-    let q = sn.kind !== 'none' ? sn.point : [v0[0] + z[0], v0[1] + z[1]];
-    q = [z[0] === 0 ? v0[0] : q[0], z[1] === 0 ? v0[1] : q[1]];
+    let q;
+    if (el.type === 'roof') q = roofCornerSnap(wp, el, drag); // (a roof's corner: onto the walls' corners, as with the Roof tool)
+    else {
+      const sn = freeHeld ? { kind: 'none', point: wp } : snapPoint(wp, drag.sctx, { grid: prefs.mode === 'straight' });
+      const z = stickZero([wp[0] - v0[0], wp[1] - v0[1]], drag.stick || (drag.stick = {}));
+      q = sn.kind !== 'none' ? sn.point : [v0[0] + z[0], v0[1] + z[1]];
+      q = [z[0] === 0 ? v0[0] : q[0], z[1] === 0 ? v0[1] : q[1]];
+    }
     drag.d = [q[0] - v0[0], q[1] - v0[1]];
     let out = { ...el, pts: el.pts.map((p, j) => (j === drag.h.idx ? q : p)) };
     // dropped on the corner next to it: that corner goes (an outline keeps three at least)
@@ -8294,4 +8310,4 @@ view3d = create3DView($('#view3d'), {
 });
 $('#btn-3d').addEventListener('click', () => { if (view3d.isOpen() && view3d.layout() === 'split') view3d.close(); else view3d.open(); });
 
-window.__sketch = { get doc() { return doc; }, openDoc, get view3d() { return view3d; }, prefs, render: requestRender, selection, setTool, commit, dimSnap, withAttachedDims, hitCandidates, elevView };
+window.__sketch = { get doc() { return doc; }, openDoc, get view3d() { return view3d; }, prefs, render: requestRender, selection, setTool, commit, dimSnap, withAttachedDims, hitCandidates, elevView, roofCornerSnap, dimTargets };
