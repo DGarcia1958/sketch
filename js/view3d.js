@@ -522,6 +522,7 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
       <div class="seg seg3d" data-g="nav"><button data-v="orbit">Orbit</button><button data-v="walk">Walk</button></div>
       <button class="btn" data-a="reset">Reset view</button>
       <button class="btn" data-a="sun">Sun…</button>
+      <div class="seg seg3d" data-g="spin" title="How fast the recording turns: seconds for one full turn"><button data-v="40">Slow</button><button data-v="20">Medium</button><button data-v="10">Fast</button></div>
       <button class="btn rec3d" data-a="rec">● Record</button>
       <span class="hint3d"></span>
     </div>
@@ -538,7 +539,8 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
   const st = { layout: 'full', look: 'white', roof: true, grid: true, nav: 'orbit' };
   try { Object.assign(st, JSON.parse(localStorage.getItem('sketch3d') || '{}')); } catch (_) { /* (none saved) */ }
   st.nav = 'orbit'; st.look = 'white'; // (the white study model only, now)
-  const save = () => localStorage.setItem('sketch3d', JSON.stringify({ layout: st.layout, look: st.look, roof: st.roof, grid: st.grid }));
+  if (!['40', '20', '10'].includes(st.spin)) st.spin = '40';
+  const save = () => localStorage.setItem('sketch3d', JSON.stringify({ layout: st.layout, look: st.look, roof: st.roof, grid: st.grid, spin: st.spin }));
 
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false });
   let ok = !!gl;
@@ -611,7 +613,6 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
 
   // ----- recording a movie: a slow orbit, from the view as set, into a video of the canvas -----
   // (only the canvas is recorded: the model, never the buttons or panels over it)
-  const TURN_SECS = 40; // one full turn
   let rec = null; // { mr, chunks, type, t0, yaw0, loop }
   function recType() {
     if (typeof MediaRecorder === 'undefined') return null;
@@ -631,7 +632,7 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
     const spin = (now) => {
       if (!rec) return;
       // (turning by the time passed, so it's the same speed however fast frames come; a drag still tilts)
-      cam.yaw += ((now - rec.last) / 1000) * (2 * Math.PI / TURN_SECS);
+      cam.yaw += ((now - rec.last) / 1000) * (2 * Math.PI / (+st.spin || 40)); // (st.spin: seconds a turn; it can change mid-recording)
       rec.last = now;
       const secs = Math.floor((now - rec.t0) / 1000);
       recBtn.textContent = `■ Stop ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
@@ -962,6 +963,7 @@ export function create3DView(container, { getSite, getKey, getSun, setSun, onClo
     if (a === 'reset') { walkArm = false; resetCamera(); }
     if (a === 'rec') { if (rec) stopRec(); else if (movie) shareMovie(); else startRec(); return; }
     if (a === 'sun') { sunPanel.hidden = !sunPanel.hidden; if (!sunPanel.hidden) updateSun(true); }
+    if (g === 'spin') { st.spin = b.dataset.v; save(); }
     if (g === 'layout') { st.layout = b.dataset.v; save(); onMode && onMode(st.layout); }
     if (g === 'nav') {
       if (b.dataset.v === 'walk' && st.nav !== 'walk') { walkArm = true; toast('Tap a spot on the floor to stand there'); }
