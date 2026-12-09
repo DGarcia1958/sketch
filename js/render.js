@@ -10,7 +10,7 @@ import { drawPiece } from './furniture.js';
 import { isEnclosed } from './fill.js';
 import { roofPlanLines, roofPlanNotes, roofPlateLines } from './roof.js';
 import { mullionAlong } from './estyles.js';
-import { patioDrain, patioLowZ, patioMark, patioZ } from './patio.js';
+import { patioDrain, patioLowZ, patioMark, patioZ, sharedEdge } from './patio.js';
 import { contourSets } from './ground.js';
 import { floorFootprint } from './elevation.js';
 
@@ -1527,7 +1527,15 @@ function drawLevels(ctx, elements, s, inkFor, hideSlopes = false, revising = fal
     if (pa.type !== 'patio' || !pa.pts || pa.pts.length < 3) continue;
     ctx.save();
     ctx.strokeStyle = ctx.fillStyle = inkFor(pa.id); ctx.globalAlpha = 0.75; ctx.lineWidth = 1 / s; ctx.setLineDash([3 / s, 4 / s]);
-    pathPolyline(ctx, pa.pts, true); ctx.stroke(); ctx.setLineDash([]);
+    // (where two slabs meet: drawn once, lighter: a joint, not an edge)
+    const allPa = elements.filter((e) => e.type === 'patio' && e.pts && e.pts.length >= 3);
+    for (let i = 0; i < pa.pts.length; i++) {
+      const o = sharedEdge(pa, i, allPa);
+      if (o && o.id < pa.id) continue;
+      ctx.globalAlpha = o ? 0.3 : 0.75;
+      ctx.beginPath(); ctx.moveTo(...pa.pts[i]); ctx.lineTo(...pa.pts[(i + 1) % pa.pts.length]); ctx.stroke();
+    }
+    ctx.setLineDash([]);
     const dr = patioDrain(pa);
     ctx.globalAlpha = 0.9;
     // its level marker: a small target, with the level of its top there; under the level, an arrow

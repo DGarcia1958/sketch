@@ -33,6 +33,19 @@ export function patioDrain(pa) {
   const slope = pa.lowLevel != null ? Math.max(0, ((pa.level || 0) - pa.lowLevel) * 12) / (run || 1) : pa.slope;
   return { u, s0, run, slope };
 }
+// The patio another of them meets along edge i of pa (that edge lying along one of the other's), or null
+export function sharedEdge(pa, i, patios) {
+  const P = pa.pts, a = P[i], b = P[(i + 1) % P.length];
+  const onSeg = (p, c, d) => { const v = [d[0] - c[0], d[1] - c[1]], L2 = v[0] * v[0] + v[1] * v[1] || 1, t = Math.max(0, Math.min(1, ((p[0] - c[0]) * v[0] + (p[1] - c[1]) * v[1]) / L2)); return Math.hypot(p[0] - c[0] - v[0] * t, p[1] - c[1] - v[1] * t) < 1.5; };
+  for (const o of patios) {
+    if (o === pa || o.id === pa.id || !o.pts || o.pts.length < 3) continue;
+    for (let j = 0; j < o.pts.length; j++) {
+      const c = o.pts[j], d = o.pts[(j + 1) % o.pts.length];
+      if ((onSeg(a, c, d) && onSeg(b, c, d)) || (onSeg(c, a, b) && onSeg(d, a, b))) return o;
+    }
+  }
+  return null;
+}
 // Its top at plan point p
 export function patioZ(pa, p) {
   const dr = patioDrain(pa);

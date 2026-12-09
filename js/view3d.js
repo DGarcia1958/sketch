@@ -12,7 +12,7 @@ import { prepareWalls, preparePartialWalls } from './render.js';
 import { heightRules, wallTopAt, floorFootprint } from './elevation.js';
 import { roofSolids, roofGeometry } from './roof.js';
 import { groundModel } from './ground.js';
-import { patioZ } from './patio.js';
+import { patioZ, sharedEdge } from './patio.js';
 
 const DOOR_HEAD = 80, WIN_SILL = 36, WIN_HEAD = 84, EYE = 64;
 const MAT = { wall: 0, roof: 1, roofEdge: 2, ceiling: 3, ground: 4, terrain: 5 }; // (terrain: the shaped ground, gridded)
@@ -264,6 +264,7 @@ export function buildScene(site, { roof = true, H = 108 } = {}) {
     poly(P.map((q) => P3(q, top(q))), MAT.ceiling);
     if (deck) poly(P.map((q) => P3(q, top(q) - band)), MAT.wall);
     for (let i = 0; i < n; i++) {
+      { const o = sharedEdge(pa, i, patios); if (o && (o.kind === 'deck') === deck) continue; } // (no side where it meets another slab)
       const a = P[i], b = P[(i + 1) % n], k = Math.max(1, Math.ceil(segLen(a, b) / 12));
       for (let j = 0; j < k; j++) {
         const q0 = [a[0] + ((b[0] - a[0]) * j) / k, a[1] + ((b[1] - a[1]) * j) / k], q1 = [a[0] + ((b[0] - a[0]) * (j + 1)) / k, a[1] + ((b[1] - a[1]) * (j + 1)) / k];
