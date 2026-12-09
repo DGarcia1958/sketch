@@ -3956,7 +3956,7 @@ function startSelectDrag(wp, sp) {
     if (hit.type === 'opening' && selection.size === 1) {
       const w = byIdMap().get(hit.wallId);
       const c = wallCenter(w), cum = cumLengths(c);
-      drag = { kind: 'slide', id: hit.id, c, cum, s: arcPosition(c, cum, wp).s, orig: hit, moved: false, cycleTo };
+      drag = { kind: 'slide', id: hit.id, c, cum, s: arcPosition(c, cum, wp).s, orig: hit, moved: false, cycleTo, start: wp };
     } else {
       drag = { kind: 'move', start: wp, moved: false, untap: untap ? hit : null, cycleTo };
     }
@@ -4128,6 +4128,8 @@ function moveSelectDrag(wp, sp) {
     const moving = withAttachedDims(els);
     preview = keepJoints(els, els.map((el) => (moving.has(el.id) ? transformElement(el, f) : el)), true);
   } else if (drag.kind === 'slide') {
+    // (a finger's or the Pencil's wobble in a tap isn't a slide: so a second tap still goes on to the next thing there)
+    if (!drag.moved && drag.start && dist(wp, drag.start) * doc.view.scale < 6) return;
     const L = drag.cum[drag.cum.length - 1];
     let ds = arcPosition(drag.c, drag.cum, wp).s - drag.s;
     if (prefs.mode === 'straight' && doc.grid.snap && !freeHeld) ds = Math.round(ds / doc.grid.snap) * doc.grid.snap;
