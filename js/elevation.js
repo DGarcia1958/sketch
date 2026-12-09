@@ -807,28 +807,61 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     if (!spans.length) continue;
     const whole = spans.reduce((t, s) => t + s.x1 - s.x0, 0) > (xb - xa) * 0.9; // (nearly) all of it shows
     const parts = whole ? [{ x0: xa, x1: xb }] : spans;
+    // (where something nearer stands in front of it — a parapet, a roof, a wall — its lines are dashed there)
+    const tA = dot(A, d), tB = dot(B, d), tOf = (x) => (Math.abs(xB - xA) < 1e-6 ? tA : tA + ((tB - tA) * (x - xA)) / (xB - xA));
+    const ol = (pts, weight, key, extra = {}) => {
+      if (!dm) { line(pts, weight, key, extra); return; }
+      const hid = (x, h) => dm.at(x, h + 0.25) > tOf(x) + 1.5 && dm.at(x, h - 0.25) > tOf(x) + 1.5;
+      const runs = [];
+      let cur = null;
+      for (let i = 1; i < pts.length; i++) {
+        const P = pts[i - 1], Q = pts[i], L = Math.hypot(Q[0] - P[0], Q[1] - P[1]), k = Math.max(1, Math.ceil(L));
+        for (let j = i === 1 ? 0 : 1; j <= k; j++) {
+          const u = j / k, q = [P[0] + (Q[0] - P[0]) * u, P[1] + (Q[1] - P[1]) * u], m = [P[0] + (Q[0] - P[0]) * Math.max(0, u - 0.5 / k), P[1] + (Q[1] - P[1]) * Math.max(0, u - 0.5 / k)];
+          const h = hid(m[0], m[1]);
+          if (!cur || cur.h !== h) { const start = cur ? [cur.pts[cur.pts.length - 1]] : []; cur = { h, pts: start }; runs.push(cur); }
+          cur.pts.push(q);
+        }
+      }
+      if (!runs.some((R) => R.h)) { line(pts, weight, key, extra); return; }
+      let kd = 0;
+      for (const R of runs) {
+        if (R.pts.length < 2) continue;
+        // (simplified back to its corners)
+        const P2 = simplifyIdx(R.pts, 0.05).map((j) => R.pts[j]);
+        if (!R.h) line(P2, weight, `${key}~v${kd++}`, extra);
+        else if (!extra.faint) line(P2, weight, `${key}~h${kd++}`, { ...extra, dash: true });
+      }
+    };
+    // (all of it hidden behind something nearer: not drawn at all)
+    if (dm) {
+      const o0 = fb + (doorish ? 0 : op.sill ?? WIN_SILL), o1 = fb + (doorish ? op.head ?? DOOR_HEAD : op.head ?? WIN_HEAD);
+      let seen = false;
+      for (let x = xa + 1; x < xb && !seen; x += 3) for (let h = o0 + 1; h < o1 && !seen; h += 3) if (dm.at(x, h) <= tOf(x) + 1.5) seen = true;
+      if (!seen) continue;
+    }
     holes.push({ x0: xa - look.casing, x1: xb + look.casing, h0: fb + (doorish ? 0 : (op.sill ?? WIN_SILL) - (look.sill ? 2 : look.casing)), h1: fb + (doorish ? op.head ?? DOOR_HEAD : op.head ?? WIN_HEAD) + look.casing });
     if (look.casing > 0) {
       // trim: a band round the sides and head (and under a window, unless it has a sill)
       const c = look.casing, h0 = fb + (doorish ? 0 : op.sill ?? WIN_SILL), h1 = fb + (doorish ? op.head ?? DOOR_HEAD : op.head ?? WIN_HEAD);
       const bottom = doorish ? fb : look.sill ? h0 : h0 - c;
-      line([[xa - c, bottom], [xa - c, h1 + c], [xb + c, h1 + c], [xb + c, bottom], ...(doorish ? [] : [[xa - c, bottom]])], 'fine', `T:${op.id}`, { cls: 'frame' });
+      ol([[xa - c, bottom], [xa - c, h1 + c], [xb + c, h1 + c], [xb + c, bottom], ...(doorish ? [] : [[xa - c, bottom]])], 'fine', `T:${op.id}`, { cls: 'frame' });
     }
     if (op.kind === 'window' && look.sill) {
       const h0 = fb + (op.sill ?? WIN_SILL), ext = look.casing + 1.5;
-      line([[xa - ext, h0], [xa - ext, h0 - 2], [xb + ext, h0 - 2], [xb + ext, h0], [xa - ext, h0]], 'fine', `S:${op.id}`, { cls: 'frame' });
+      ol([[xa - ext, h0], [xa - ext, h0 - 2], [xb + ext, h0 - 2], [xb + ext, h0], [xa - ext, h0]], 'fine', `S:${op.id}`, { cls: 'frame' });
     }
     const kx = (xB - xA) / (g.width || 1); // x per inch along the opening (negative: it runs leftward here)
     const X = (t) => xA + t * kx;
-    const put = (shape, base, prefix) => shape.forEach((l) => line(l.pts.map(([t, h]) => [X(t), base + h]), l.weight, `${prefix}:${l.key}`, { cls: l.key === 'f' ? 'frame' : 'glass', ...(l.dash ? { dash: true } : {}), ...(l.faint ? { faint: true } : {}) }));
+    const put = (shape, base, prefix) => shape.forEach((l) => ol(l.pts.map(([t, h]) => [X(t), base + h]), l.weight, `${prefix}:${l.key}`, { cls: l.key === 'f' ? 'frame' : 'glass', ...(l.dash ? { dash: true } : {}), ...(l.faint ? { faint: true } : {}) }));
     if (op.kind === 'cased') {
       const head = op.head ?? DOOR_HEAD;
-      for (const { x0, x1 } of parts) line([[x0, fb], [x0, fb + head], [x1, fb + head], [x1, fb]], 'medium', `O:${op.id}:${rk(x0)}`, { cls: 'frame' });
+      for (const { x0, x1 } of parts) ol([[x0, fb], [x0, fb + head], [x1, fb + head], [x1, fb]], 'medium', `O:${op.id}:${rk(x0)}`, { cls: 'frame' });
       continue;
     }
     if (op.kind === 'door') {
       const head = op.head ?? DOOR_HEAD;
-      if (!whole) { for (const { x0, x1 } of parts) line([[x0, fb], [x0, fb + head], [x1, fb + head], [x1, fb]], 'medium', `D:${op.id}:${rk(x0)}`, { cls: 'frame' }); continue; }
+      if (!whole) { for (const { x0, x1 } of parts) ol([[x0, fb], [x0, fb + head], [x1, fb + head], [x1, fb]], 'medium', `D:${op.id}:${rk(x0)}`, { cls: 'frame' }); continue; }
       out.push({ k: 'door', key: `D:${op.id}`, opId: op.id, x0: xa, x1: xb, sill: fb, head: fb + head });
       put(doorShape(op.estyle || (op.dtype === 'pair' ? 'pair' : op.dtype === 'bifold' ? 'bifold' : 'flush'), g.width, head, !op.flipH), fb, `D:${op.id}`);
       continue;
@@ -836,7 +869,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     // Windows: frame, then the glass as panes between the frame and the mullions (kept on the
     // plan's window, as inches along it from its start and up from its sill).
     const sill = fb + (op.sill ?? WIN_SILL), head = fb + (op.head ?? WIN_HEAD);
-    if (!whole) { for (const { x0, x1 } of parts) line([[x0, sill], [x0, head], [x1, head], [x1, sill], [x0, sill]], 'medium', `W:${op.id}:${rk(x0)}`, { cls: 'frame' }); continue; }
+    if (!whole) { for (const { x0, x1 } of parts) ol([[x0, sill], [x0, head], [x1, head], [x1, sill], [x0, sill]], 'medium', `W:${op.id}:${rk(x0)}`, { cls: 'frame' }); continue; }
     out.push({ k: 'win', key: `W:${op.id}`, opId: op.id, x0: xa, x1: xb, sill, head, xs0: xA, kx, width: g.width });
     // seen at an angle, the glass (set back in the frame) shifts sideways against the frame's face:
     // that shows as the depth of one side of each pane
@@ -848,7 +881,7 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
       const [t0, t1, v0, v1] = l.pane, u0 = Math.min(X(t0), X(t1)), u1 = Math.max(X(t0), X(t1));
       if (Math.abs(reveal) > 0.25 && Math.abs(reveal) < u1 - u0) {
         const u = reveal > 0 ? u0 + reveal : u1 + reveal;
-        line([[u, sill + v0], [u, sill + v1]], 'fine', `W:${op.id}:r${l.key}`, { faint: true, cls: 'glass' });
+        ol([[u, sill + v0], [u, sill + v1]], 'fine', `W:${op.id}:r${l.key}`, { faint: true, cls: 'glass' });
       }
     }
   }
