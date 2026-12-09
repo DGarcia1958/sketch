@@ -6680,6 +6680,7 @@ TOOL_POPS.elevlook = {
     section('Fascia').seg([0, 6, 8, 10, 12].map((n) => [String(n), n ? formatInches(n) : 'None']), () => String(look.fascia), (v) => apply({ fascia: +v }));
     section('Trim round doors & windows').seg([0, 2.5, 3.5, 5.5].map((n) => [String(n), n ? formatInches(n) : 'None']), () => String(look.casing), (v) => apply({ casing: +v }));
     section('Window sills').seg([['no', 'None'], ['yes', 'Sills']], () => (look.sill ? 'yes' : 'no'), (v) => apply({ sill: v === 'yes' }));
+    section('Door sills').seg([['no', 'None'], ['yes', 'Sills']], () => (look.doorSill ? 'yes' : 'no'), (v) => apply({ doorSill: v === 'yes' }));
     section('Walls').seg([['none', 'Plain'], ['lap', 'Lap siding'], ['batten', 'Board & batten'], ['metal', 'Metal siding'], ['stucco', 'Stucco'], ['brick', 'Brick']], () => look.walls, (v) => apply({ walls: v }));
   },
   summary: () => 'Roof, trim & walls',

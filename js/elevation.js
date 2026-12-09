@@ -107,6 +107,7 @@ export function elevationPlacements(elements, wall, p, H, centerOf = wallCenter,
 //   { k: 'line', key, pts, weight, faint? }   { k: 'text', key, x, hTop, text, h, bold }
 //   { k: 'win', key, opId, x0, x1, sill, head, xs0, kx }  (a window: x of its start, and x per inch along it)
 // look: the shared roof, trim and wall settings (see DEFAULT_LOOK).
+const DOOR_SILL = 1.5; // a door sill's height at its face, inches
 export const DEFAULT_LOOK = {
   roof: 'flat',   // 'flat' | 'shed' | 'gable'
   overhang: 0,    // roof edge past the walls, inches
@@ -115,6 +116,7 @@ export const DEFAULT_LOOK = {
   ridge: null,    // gable: direction the ridge runs [x, y]; shed: direction it rises toward
   casing: 0,      // trim round windows and doors, inches wide (0: none)
   sill: false,    // a projecting sill under each window
+  doorSill: false, // a sill (threshold) across the foot of each door and cased opening
   walls: 'none',  // 'none' | 'lap' | 'batten' | 'brick'
 };
 // site (optional): { floors: [{ id, name, level, height, elements }], spots: [{ p, z }] }: the floors
@@ -844,12 +846,17 @@ export function projectElevation(elements, d, H, northDeg, centerOf = wallCenter
     if (look.casing > 0) {
       // trim: a band round the sides and head (and under a window, unless it has a sill)
       const c = look.casing, h0 = fb + (doorish ? 0 : op.sill ?? WIN_SILL), h1 = fb + (doorish ? op.head ?? DOOR_HEAD : op.head ?? WIN_HEAD);
-      const bottom = doorish ? fb : look.sill ? h0 : h0 - c;
+      const bottom = doorish ? fb + (look.doorSill ? DOOR_SILL : 0) : look.sill ? h0 : h0 - c; // (a door's trim stands on its sill)
       ol([[xa - c, bottom], [xa - c, h1 + c], [xb + c, h1 + c], [xb + c, bottom], ...(doorish ? [] : [[xa - c, bottom]])], 'fine', `T:${op.id}`, { cls: 'frame' });
     }
     if (op.kind === 'window' && look.sill) {
       const h0 = fb + (op.sill ?? WIN_SILL), ext = look.casing + 1.5;
       ol([[xa - ext, h0], [xa - ext, h0 - 2], [xb + ext, h0 - 2], [xb + ext, h0], [xa - ext, h0]], 'fine', `S:${op.id}`, { cls: 'frame' });
+    }
+    if (doorish && look.doorSill) {
+      // a door's sill: a band across its foot, running a little past the trim each side
+      const ext = look.casing + 1;
+      ol([[xa - ext, fb], [xa - ext, fb + DOOR_SILL], [xb + ext, fb + DOOR_SILL], [xb + ext, fb]], 'fine', `DS:${op.id}`, { cls: 'frame' });
     }
     const kx = (xB - xA) / (g.width || 1); // x per inch along the opening (negative: it runs leftward here)
     const X = (t) => xA + t * kx;
